@@ -2,7 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { flattenMethods, getServiceDoc } from "./discovery.js";
+import { flattenMethods, getServiceDoc, parseServiceSpec } from "./discovery.js";
 
 const DB_DIR = join(homedir(), ".cache", "gxc");
 const DB_PATH = join(DB_DIR, "index.sqlite");
@@ -12,6 +12,7 @@ export const DEFAULT_GCP_SERVICES = [
   "compute",
   "storage",
   "iam",
+  "iam@v1",
   "secretmanager",
   "artifactregistry",
   "cloudbuild",
@@ -51,15 +52,16 @@ export async function indexServices(services: string[]) {
 
   for (const svc of services) {
     try {
+      const { label } = parseServiceSpec(svc);
       const doc = await getServiceDoc(svc);
-      const methods = flattenMethods(doc);
+      const methods = flattenMethods(doc, label);
       db.exec("BEGIN");
-      del.run(svc);
+      del.run(label);
       for (const m of methods) {
         ins.run(m.service, m.command, m.methodId, m.httpMethod, m.description, m.params);
       }
       db.exec("COMMIT");
-      summary.push({ service: svc, count: methods.length });
+      summary.push({ service: label, count: methods.length });
     } catch (err) {
       try {
         db.exec("ROLLBACK");

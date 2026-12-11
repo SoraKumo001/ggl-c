@@ -1,5 +1,5 @@
 import { createInterface } from "node:readline";
-import { executeApiCall } from "./executor.js";
+import { executeApiCall, executeRawCall } from "./executor.js";
 import { inspectMethodSchema } from "./schema.js";
 import { searchCommands } from "./search.js";
 
@@ -53,6 +53,22 @@ const TOOLS = [
       required: ["service", "segments"],
     },
   },
+  {
+    name: "gxc_raw",
+    description: "Execute any Google REST API URL directly when a service is not in Google Discovery.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        httpMethod: { type: "string", description: "HTTP method (GET, POST, PATCH, DELETE, etc.)" },
+        url: { type: "string", description: "Full HTTPS endpoint URL" },
+        fields: { type: "string", description: "Optional partial response fields" },
+        body: { type: "object", description: "Optional JSON request body" },
+        dryRun: { type: "boolean", description: "Preview HTTP request without executing" },
+        wait: { type: "boolean", description: "Wait for Long-Running Operation completion" },
+      },
+      required: ["httpMethod", "url"],
+    },
+  },
 ];
 
 function send(msg: Record<string, unknown>) {
@@ -104,6 +120,15 @@ async function handleRequest(req: RpcRequest) {
           dryRun: Boolean(args.dryRun),
           wait: Boolean(args.wait),
           env: args.env ? String(args.env) : undefined,
+        });
+      } else if (name === "gxc_raw") {
+        output = await executeRawCall({
+          httpMethod: String(args.httpMethod),
+          url: String(args.url),
+          fields: args.fields ? String(args.fields) : undefined,
+          body: args.body,
+          dryRun: Boolean(args.dryRun),
+          wait: Boolean(args.wait),
         });
       } else {
         throw new Error(`Unknown tool: ${name}`);

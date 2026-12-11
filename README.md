@@ -4,7 +4,8 @@ Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Servi
 
 ## Features
 
-- **Dynamic Discovery**: Covers Google Cloud REST APIs directly from Google Discovery Documents with local 24h caching (`~/.cache/gxc/discovery/`).
+- **Dynamic Discovery**: Covers Google Cloud REST APIs directly from Google Discovery Documents (`<service>@<version>` supported) with local 24h caching (`~/.cache/gxc/discovery/`).
+- **Raw HTTP Fallback**: `gxc raw <METHOD> <URL>` calls any Google REST API endpoint absent from Discovery using the same auth, `--dry-run`, and error hints.
 - **Local FTS5 Command Search**: `gxc cli search "<intent>"` powered by Node.js built-in `node:sqlite`.
 - **Compact Schema Introspection**: `gxc schema <service> <resource...> <method>` expands `$ref` with depth & cycle guards.
 - **Agent-Friendly I/O**: Strict `stdout` (JSON only) / `stderr` (diagnostics & structured error hints) separation, `--dry-run`, `--fields`, `--page-all` (NDJSON), and `--wait` (LRO polling).

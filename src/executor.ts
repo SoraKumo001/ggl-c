@@ -94,3 +94,65 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
   }
   return parsed;
 }
+
+export interface RawExecuteOptions {
+  httpMethod: string;
+  url: string;
+  fields?: string;
+  body?: unknown;
+  dryRun?: boolean;
+  wait?: boolean;
+  timeoutSec?: number;
+}
+
+export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> {
+  const httpMethod = opts.httpMethod.toUpperCase();
+  const parsedUrl = new URL(opts.url);
+  if (opts.fields) parsedUrl.searchParams.set("fields", opts.fields);
+  const url = parsedUrl.toString();
+
+  const hasBody = opts.body !== undefined;
+  const contentType = hasBody ? "application/json" : undefined;
+  const payload = hasBody ? JSON.stringify(opts.body) : undefined;
+
+  if (opts.dryRun) {
+    return {
+      dryRun: true,
+      method: httpMethod,
+      url,
+      headers: {
+        Authorization: "Bearer <REDACTED>",
+        ...(contentType ? { "Content-Type": contentType } : {}),
+      },
+      ...(hasBody ? { body: opts.body } : {}),
+    };
+  }
+
+  const token = await getAccessToken();
+  const res = await fetch(url, {
+    method: httpMethod,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(contentType ? { "Content-Type": contentType } : {}),
+    },
+    ...(payload !== undefined ? { body: payload } : {}),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    let parsed: unknown = text;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // plain text response
+    }
+    throw new Error(JSON.stringify(formatApiError(res.status, parsed)));
+  }
+
+  const text = await res.text();
+  let parsed: unknown = text ? JSON.parse(text) : {};
+  if (opts.wait && isPendingOperation(parsed)) {
+    parsed = await waitForOperation(undefined, parsed, token, opts.timeoutSec ?? 300, parsedUrl.origin);
+  }
+  return parsed;
+}

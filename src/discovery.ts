@@ -4,14 +4,25 @@ import { join } from "node:path";
 
 const CACHE_DIR = join(homedir(), ".cache", "gxc", "discovery");
 const TTL_MS = 24 * 60 * 60 * 1000;
-const DIRECTORY_URL = "https://discovery.googleapis.com/discovery/v1/apis?preferred=true";
+const DIRECTORY_URL = "https://discovery.googleapis.com/discovery/v1/apis";
+
+export interface DirectoryItem {
+  name: string;
+  version: string;
+  title: string;
+  preferred?: boolean;
+  discoveryRestUrl: string;
+}
 
 export interface DiscoveryMethod {
   id: string;
   path: string;
   httpMethod: string;
   description?: string;
-  parameters?: Record<string, { location: "path" | "query"; required?: boolean; type?: string; description?: string }>;
+  parameters?: Record<
+    string,
+    { location: "path" | "query"; required?: boolean; type?: string; description?: string }
+  >;
   request?: { $ref: string };
   supportsMediaUpload?: boolean;
   supportsMediaDownload?: boolean;
@@ -46,6 +57,14 @@ export interface FlattenedMethod {
   params: string;
 }
 
+export function parseServiceSpec(spec: string): { name: string; version?: string; label: string } {
+  const idx = spec.indexOf("@");
+  if (idx === -1) return { name: spec, label: spec };
+  const name = spec.slice(0, idx);
+  const version = spec.slice(idx + 1) || undefined;
+  return { name, version, label: version ? `${name}@${version}` : name };
+}
+
 async function fetchCachedJson<T>(cacheKey: string, url: string): Promise<T> {
   await mkdir(CACHE_DIR, { recursive: true });
   const filePath = join(CACHE_DIR, `${cacheKey}.json`);
@@ -66,17 +85,27 @@ async function fetchCachedJson<T>(cacheKey: string, url: string): Promise<T> {
   return data;
 }
 
-export async function listServices() {
-  const dir = await fetchCachedJson<{
-    items: Array<{ name: string; version: string; title: string; discoveryRestUrl: string }>;
-  }>("_directory", DIRECTORY_URL);
-  return dir.items;
+export async function listServices(includeAllVersions = false): Promise<DirectoryItem[]> {
+  const dir = await fetchCachedJson<{ items: DirectoryItem[] }>("_directory_all", DIRECTORY_URL);
+  return includeAllVersions ? dir.items : dir.items.filter((item) => item.preferred);
 }
 
-export async function getServiceDoc(service: string): Promise<DiscoveryDoc> {
-  const services = await listServices();
-  const hit = services.find((s) => s.name === service);
-  if (!hit) throw new Error(`Unknown Google API service: "${service}"`);
+export async function getServiceDoc(serviceSpec: string): Promise<DiscoveryDoc> {
+  const { name, version } = parseServiceSpec(serviceSpec);
+  const all = await listServices(true);
+  const hit = version
+    ? all.find((s) => s.name === name && s.version === version)
+    : all.find((s) => s.name === name && s.preferred) ?? all.find((s) => s.name === name);
+
+  if (!hit) {
+    const available = all.filter((s) => s.name === name).map((s) => s.version);
+    if (available.length > 0) {
+      throw new Error(
+        `Version "${version}" not found for "${name}". Available: ${available.join(", ")}`
+      );
+    }
+    throw new Error(`Unknown Google API service: "${serviceSpec}"`);
+  }
   return fetchCachedJson<DiscoveryDoc>(`${hit.name}_${hit.version}`, hit.discoveryRestUrl);
 }
 
@@ -125,15 +154,15 @@ export function buildRequestUrl(
   return url.toString();
 }
 
-export function flattenMethods(doc: DiscoveryDoc): FlattenedMethod[] {
+export function flattenMethods(doc: DiscoveryDoc, serviceLabel = doc.name): FlattenedMethod[] {
   const out: FlattenedMethod[] = [];
 
   function walk(node: DiscoveryResource, path: string[]) {
     for (const [name, method] of Object.entries(node.methods ?? {})) {
       const segs = [...path, name];
       out.push({
-        service: doc.name,
-        command: `gxc ${doc.name} ${segs.join(" ")}`,
+        service: serviceLabel,
+        command: `gxc ${serviceLabel} ${segs.join(" ")}`,
         methodId: method.id ?? `${doc.name}.${segs.join(".")}`,
         httpMethod: method.httpMethod,
         description: (method.description ?? "").replace(/\s+/g, " ").trim(),

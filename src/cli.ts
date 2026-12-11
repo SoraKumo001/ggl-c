@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { listServices } from "./discovery.js";
-import { executeApiCall } from "./executor.js";
+import { executeApiCall, executeRawCall } from "./executor.js";
 import { runMcpServer } from "./mcp.js";
 import { openConsolePage } from "./open.js";
 import { inspectMethodSchema } from "./schema.js";
@@ -63,10 +63,11 @@ async function main() {
         "  gxc cli search <query> [--service <name>] [--limit 10]",
         "  gxc cli index [service...]",
         "  gxc schema <service> <resource...> <method> [--depth 3]",
-        "  gxc services list",
+        "  gxc services list [--all]",
         "  gxc open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|dashboard] [--project id] [--api name] [--print]",
+        "  gxc raw <METHOD> <URL> [--body '{...}'|@file|-] [--fields '...'] [--wait] [--dry-run]",
         "  gxc mcp",
-        "  gxc <service> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--dry-run]",
+        "  gxc <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--dry-run]",
       ].join("\n") + "\n"
     );
     process.exit(cmd ? 0 : 1);
@@ -116,8 +117,34 @@ async function main() {
   }
 
   if (cmd === "services" && rest[0] === "list") {
-    const items = await listServices();
-    writeJson(items.map(({ name, version, title }) => ({ name, version, title })));
+    const includeAll = boolFlags.has("all");
+    const items = await listServices(includeAll);
+    writeJson(
+      items.map(({ name, version, title, preferred }) => ({
+        name,
+        version,
+        preferred: Boolean(preferred),
+        title,
+      }))
+    );
+    return;
+  }
+
+  if (cmd === "raw") {
+    const [httpMethod, url] = rest;
+    if (!httpMethod || !url) {
+      throw new Error("Usage: gxc raw <METHOD> <URL>");
+    }
+    const result = await executeRawCall({
+      httpMethod,
+      url,
+      fields: flags.fields,
+      body: await loadBody(flags.body),
+      dryRun: boolFlags.has("dry-run"),
+      wait: boolFlags.has("wait"),
+      timeoutSec: flags.timeout ? Number(flags.timeout) : 300,
+    });
+    writeJson(result);
     return;
   }
 

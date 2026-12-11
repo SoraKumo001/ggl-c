@@ -14,20 +14,27 @@ export function isPendingOperation(data: unknown): data is OperationObj {
   return false;
 }
 
-function getPollUrl(doc: DiscoveryDoc, op: OperationObj): string {
+function getPollUrl(doc: DiscoveryDoc | undefined, op: OperationObj, fallbackOrigin?: string): string {
   if (typeof op.selfLink === "string") return op.selfLink;
-  const root = doc.rootUrl.replace(/\/$/, "");
   const name = String(op.name).replace(/^\//, "");
-  return `${root}/${doc.version}/${name}`;
+  if (doc) {
+    const root = doc.rootUrl.replace(/\/$/, "");
+    return `${root}/${doc.version}/${name}`;
+  }
+  if (fallbackOrigin) {
+    return `${fallbackOrigin.replace(/\/$/, "")}/v1/${name}`;
+  }
+  throw new Error(`Cannot determine operation poll URL for: ${name}`);
 }
 
 export async function waitForOperation(
-  doc: DiscoveryDoc,
+  doc: DiscoveryDoc | undefined,
   initialOp: OperationObj,
   token: string,
-  timeoutSec = 300
+  timeoutSec = 300,
+  fallbackOrigin?: string
 ): Promise<OperationObj> {
-  const pollUrl = getPollUrl(doc, initialOp);
+  const pollUrl = getPollUrl(doc, initialOp, fallbackOrigin);
   const start = Date.now();
   let intervalMs = 1000;
   let current = initialOp;
