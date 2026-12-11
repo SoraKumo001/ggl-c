@@ -14,6 +14,50 @@ const LEGACY_CREDS_FILE = join(CONFIG_DIR, "credentials.json");
 
 const DEFAULT_PROFILE = "default";
 const DEFAULT_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
+
+export const SCOPE_BUNDLES: Record<string, string[]> = {
+  gcp: ["https://www.googleapis.com/auth/cloud-platform"],
+  searchconsole: ["https://www.googleapis.com/auth/webmasters"],
+  "workspace-readonly": [
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/spreadsheets.readonly",
+    "https://www.googleapis.com/auth/documents.readonly",
+    "https://www.googleapis.com/auth/presentations.readonly",
+    "https://www.googleapis.com/auth/tasks.readonly",
+  ],
+  workspace: [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/gmail.modify",
+    "https://www.googleapis.com/auth/gmail.send",
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/presentations",
+    "https://www.googleapis.com/auth/tasks",
+  ],
+};
+
+export function resolveScopes(opts: { bundle?: string; scopes?: string[] }): string[] {
+  const result = new Set<string>();
+  if (opts.bundle) {
+    for (const rawName of opts.bundle.split(",").map((s) => s.trim()).filter(Boolean)) {
+      const list = SCOPE_BUNDLES[rawName];
+      if (!list) {
+        throw new Error(
+          `Unknown scope bundle "${rawName}". Available: ${Object.keys(SCOPE_BUNDLES).join(", ")}`
+        );
+      }
+      for (const s of list) result.add(s);
+    }
+  }
+  for (const s of opts.scopes ?? []) {
+    if (s.trim()) result.add(s.trim());
+  }
+  if (result.size === 0) result.add(DEFAULT_SCOPE);
+  return [...result];
+}
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
@@ -247,6 +291,7 @@ export async function loginWithOAuth(opts: {
         authUrl.searchParams.set("redirect_uri", redirectUri);
         authUrl.searchParams.set("response_type", "code");
         authUrl.searchParams.set("scope", scopes.join(" "));
+        authUrl.searchParams.set("include_granted_scopes", "true");
         authUrl.searchParams.set("access_type", "offline");
         authUrl.searchParams.set("prompt", "consent");
         authUrl.searchParams.set("state", state);

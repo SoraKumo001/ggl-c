@@ -1,10 +1,11 @@
 import { getAccessToken } from "./auth.js";
 import { applyDefaultParams, loadConfig } from "./config.js";
-import { buildRequestUrl, getServiceDoc, resolveMethod } from "./discovery.js";
+import { buildRequestUrl, getServiceDoc, parseServiceSpec, resolveMethod } from "./discovery.js";
 import { formatApiError } from "./errors.js";
 import { fetchWithRetry } from "./http.js";
 import { isPendingOperation, waitForOperation } from "./lro.js";
 import { buildUploadRequest, saveMediaResponse } from "./media.js";
+import { WORKSPACE_SERVICES } from "./workspace.js";
 
 const READ_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -35,9 +36,12 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
 
   const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
   const effectiveFlags = applyDefaultParams(method, opts.flags, config);
+  const { name: serviceName } = parseServiceSpec(opts.service);
+  const isWorkspace = WORKSPACE_SERVICES.has(serviceName);
+  const explicitQuota = opts.quotaProject ?? effectiveFlags["quota-project"];
   const quotaProject = opts.noQuotaProject
     ? undefined
-    : opts.quotaProject ?? effectiveFlags["quota-project"] ?? config.quotaProject;
+    : explicitQuota ?? (isWorkspace ? undefined : config.quotaProject);
 
   const uploadPath = effectiveFlags.upload;
   const downloadPath = effectiveFlags.download;

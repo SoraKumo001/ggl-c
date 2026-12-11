@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { resolveScopes } from "../dist/auth.js";
 import { applyDefaultParams } from "../dist/config.js";
 import { buildRequestUrl, parseServiceSpec } from "../dist/discovery.js";
 import { formatApiError } from "../dist/errors.js";
@@ -7,6 +8,7 @@ import { executeRawCall } from "../dist/executor.js";
 import { fetchWithRetry } from "../dist/http.js";
 import { isPendingOperation } from "../dist/lro.js";
 import { openConsolePage } from "../dist/open.js";
+import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
 
 describe("discovery helpers", () => {
   it("parses service specs with and without version", () => {
@@ -130,5 +132,35 @@ describe("openConsolePage", () => {
     const res = await openConsolePage("oauth", { project: "demo-proj", printOnly: true });
     assert.equal(res.opened, false);
     assert.equal(res.url, "https://console.cloud.google.com/auth/overview?project=demo-proj");
+  });
+});
+
+describe("workspace helpers & scope bundles", () => {
+  it("resolves combined scope bundles without duplicates", () => {
+    const scopes = resolveScopes({ bundle: "gcp,workspace-readonly" });
+    assert.ok(scopes.includes("https://www.googleapis.com/auth/cloud-platform"));
+    assert.ok(scopes.includes("https://www.googleapis.com/auth/gmail.readonly"));
+    assert.ok(scopes.includes("https://www.googleapis.com/auth/drive.readonly"));
+  });
+
+  it("encodes UTF-8 Japanese Gmail subject with RFC 2047 and base64url", () => {
+    const raw = encodeRfc2822Message({
+      to: "alice@example.com",
+      subject: "テスト件名",
+      body: "本文テスト",
+    });
+    const decoded = Buffer.from(raw, "base64url").toString("utf8");
+    assert.match(decoded, /To: alice@example\.com/);
+    assert.match(decoded, /Subject: =\?UTF-8\?B\?/);
+    assert.match(decoded, /Content-Type: text\/plain; charset="UTF-8"/);
+  });
+
+  it("maps short export formats to Google MIME types", () => {
+    assert.equal(resolveExportMime("pdf"), "application/pdf");
+    assert.equal(resolveExportMime("md"), "text/markdown");
+    assert.equal(
+      resolveExportMime("xlsx"),
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    );
   });
 });

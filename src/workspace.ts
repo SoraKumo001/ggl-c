@@ -1,0 +1,123 @@
+import { basename } from "node:path";
+import { executeApiCall } from "./executor.js";
+
+export const WORKSPACE_SERVICES = new Set([
+  "gmail",
+  "drive",
+  "calendar",
+  "sheets",
+  "docs",
+  "slides",
+  "tasks",
+  "people",
+  "forms",
+  "chat",
+  "admin",
+]);
+
+const EXPORT_MIME_ALIASES: Record<string, string> = {
+  pdf: "application/pdf",
+  txt: "text/plain",
+  md: "text/markdown",
+  html: "text/html",
+  csv: "text/csv",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+};
+
+export function resolveExportMime(input: string): string {
+  return EXPORT_MIME_ALIASES[input.toLowerCase()] ?? input;
+}
+
+function encodeHeaderValue(value: string): string {
+  // Use RFC 2047 UTF-8 Base64 encoding when non-ASCII characters are present
+  if (/^[\x20-\x7E]*$/.test(value)) return value;
+  return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+}
+
+export function encodeRfc2822Message(opts: {
+  to: string;
+  subject: string;
+  body: string;
+  cc?: string;
+  bcc?: string;
+  from?: string;
+}): string {
+  const headers: string[] = [];
+  if (opts.from) headers.push(`From: ${opts.from}`);
+  headers.push(`To: ${opts.to}`);
+  if (opts.cc) headers.push(`Cc: ${opts.cc}`);
+  if (opts.bcc) headers.push(`Bcc: ${opts.bcc}`);
+  headers.push(`Subject: ${encodeHeaderValue(opts.subject)}`);
+  headers.push("MIME-Version: 1.0");
+  headers.push('Content-Type: text/plain; charset="UTF-8"');
+  headers.push("Content-Transfer-Encoding: base64");
+
+  const bodyB64 = Buffer.from(opts.body, "utf8").toString("base64");
+  const rfc2822 = `${headers.join("\r\n")}\r\n\r\n${bodyB64}`;
+  return Buffer.from(rfc2822, "utf8").toString("base64url");
+}
+
+export async function sendGmailMessage(opts: {
+  to: string;
+  subject: string;
+  body: string;
+  cc?: string;
+  bcc?: string;
+  from?: string;
+  profile?: string;
+  dryRun?: boolean;
+}) {
+  const raw = encodeRfc2822Message(opts);
+  return executeApiCall({
+    service: "gmail",
+    segments: ["users", "messages", "send"],
+    flags: { userId: "me" },
+    body: { raw },
+    profile: opts.profile,
+    dryRun: opts.dryRun,
+  });
+}
+
+export async function exportDriveFile(opts: {
+  fileId: string;
+  mimeType: string;
+  outPath: string;
+  profile?: string;
+  dryRun?: boolean;
+}) {
+  const mimeType = resolveExportMime(opts.mimeType);
+  return executeApiCall({
+    service: "drive",
+    segments: ["files", "export"],
+    flags: {
+      fileId: opts.fileId,
+      mimeType,
+      download: opts.outPath,
+    },
+    profile: opts.profile,
+    dryRun: opts.dryRun,
+  });
+}
+
+export async function uploadDriveFile(opts: {
+  filePath: string;
+  name?: string;
+  folderId?: string;
+  profile?: string;
+  dryRun?: boolean;
+}) {
+  const metadata: Record<string, unknown> = {
+    name: opts.name ?? basename(opts.filePath),
+    ...(opts.folderId ? { parents: [opts.folderId] } : {}),
+  };
+  return executeApiCall({
+    service: "drive",
+    segments: ["files", "create"],
+    flags: { upload: opts.filePath },
+    body: metadata,
+    profile: opts.profile,
+    dryRun: opts.dryRun,
+  });
+}

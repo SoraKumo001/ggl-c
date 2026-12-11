@@ -24,6 +24,18 @@ export const DEFAULT_GCP_SERVICES = [
   "logging",
 ];
 
+export const DEFAULT_WORKSPACE_SERVICES = [
+  "gmail",
+  "drive",
+  "calendar",
+  "sheets",
+  "docs",
+  "slides",
+  "tasks",
+  "people",
+  "forms",
+];
+
 async function openDb(): Promise<DatabaseSync> {
   await mkdir(DB_DIR, { recursive: true });
   const db = new DatabaseSync(DB_PATH);

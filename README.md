@@ -28,9 +28,16 @@ npm link
 
 # Authenticate without gcloud (browser OAuth or service account)
 gxc open oauth-personal
-gxc auth login --client-secret ./client_secret.json
+gxc auth login --client-secret ./client_secret.json --bundle gcp,workspace-readonly
 # or: gxc auth service-account ./service-account-key.json
 gxc auth status
+
+# Index Workspace APIs (gmail, drive, calendar, sheets, docs, slides, tasks, people, forms)
+gxc cli index --workspace
+
+# Workspace helpers
+gxc ws gmail send --to alice@example.com --subject "Hello" --body "Test" --dry-run
+gxc ws drive export --file-id <id> --mime-type pdf --out ./doc.pdf --dry-run
 
 # Search commands (auto-indexes core Google Cloud services on first run)
 gxc cli search "cloud run services"

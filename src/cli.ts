@@ -8,6 +8,8 @@ import {
   loginWithOAuth,
   logoutAuth,
   registerServiceAccount,
+  resolveScopes,
+  SCOPE_BUNDLES,
   setupOAuthClient,
   useProfile,
 } from "./auth.js";
@@ -16,7 +18,13 @@ import { executeApiCall, executeRawCall } from "./executor.js";
 import { runMcpServer } from "./mcp.js";
 import { openConsolePage } from "./open.js";
 import { inspectMethodSchema } from "./schema.js";
-import { DEFAULT_GCP_SERVICES, indexServices, searchCommands } from "./search.js";
+import {
+  DEFAULT_GCP_SERVICES,
+  DEFAULT_WORKSPACE_SERVICES,
+  indexServices,
+  searchCommands,
+} from "./search.js";
+import { exportDriveFile, sendGmailMessage, uploadDriveFile } from "./workspace.js";
 
 function parseArgs(argv: string[]) {
   const positional: string[] = [];
@@ -120,9 +128,12 @@ async function main() {
       [
         "Usage:",
         "  gxc init [--project id] [--location loc] [--zone zone] [--force]",
-        "  gxc auth <setup|login|service-account|use|list|status|logout> [--profile name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
+        "  gxc auth <setup|login|service-account|use|list|bundles|status|logout> [--profile name] [--bundle name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
         "  gxc cli search <query> [--service <name>] [--limit 10]",
-        "  gxc cli index [service...]",
+        "  gxc cli index [service...] [--workspace] [--all-defaults]",
+        "  gxc ws gmail send --to <email> --subject <text> --body <text> [--cc ...] [--bcc ...] [--dry-run]",
+        "  gxc ws drive export --file-id <id> --mime-type <pdf|md|docx|xlsx|csv|...> --out <file> [--dry-run]",
+        "  gxc ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
         "  gxc cache clear",
         "  gxc schema <service[@version]> <resource...> <method> [--depth 3]",
         "  gxc services list [--all]",
@@ -160,10 +171,16 @@ async function main() {
 
   if (cmd === "auth") {
     const [sub, arg] = rest;
-    const scopes = flags.scopes
+    const rawScopes = flags.scopes
       ? flags.scopes.split(",").map((s) => s.trim()).filter(Boolean)
       : undefined;
+    const scopes =
+      flags.bundle || rawScopes ? resolveScopes({ bundle: flags.bundle, scopes: rawScopes }) : undefined;
 
+    if (sub === "bundles") {
+      writeJson(SCOPE_BUNDLES);
+      return;
+    }
     if (sub === "setup") {
       const file = arg ?? flags["client-secret"];
       if (!file) throw new Error("Usage: gxc auth setup <client_secret.json>");
@@ -182,7 +199,7 @@ async function main() {
       return;
     }
     if (sub === "service-account") {
-      if (!arg) throw new Error("Usage: gxc auth service-account <key.json> [--profile name] [--scopes ...]");
+      if (!arg) throw new Error("Usage: gxc auth service-account <key.json> [--profile name] [--bundle ...] [--scopes ...]");
       writeJson(await registerServiceAccount(arg, scopes, flags.profile));
       return;
     }
@@ -204,8 +221,67 @@ async function main() {
       return;
     }
     throw new Error(
-      `Unknown auth subcommand: "${sub ?? ""}". Use: setup, login, service-account, use, list, status, logout`
+      `Unknown auth subcommand: "${sub ?? ""}". Use: setup, login, service-account, use, list, bundles, status, logout`
     );
+  }
+
+  if (cmd === "ws") {
+    const [service, action] = rest;
+    const dryRun = boolFlags.has("dry-run");
+
+    if (service === "gmail" && action === "send") {
+      if (!flags.to || !flags.subject || flags.body === undefined) {
+        throw new Error("Usage: gxc ws gmail send --to <email> --subject <text> --body <text>");
+      }
+      writeJson(
+        await sendGmailMessage({
+          to: flags.to,
+          subject: flags.subject,
+          body: flags.body,
+          cc: flags.cc,
+          bcc: flags.bcc,
+          from: flags.from,
+          profile: flags.profile,
+          dryRun,
+        })
+      );
+      return;
+    }
+    if (service === "drive" && action === "export") {
+      const fileId = flags["file-id"] ?? flags.fileId;
+      const mimeType = flags["mime-type"] ?? flags.mimeType;
+      const outPath = flags.out ?? flags.download;
+      if (!fileId || !mimeType || !outPath) {
+        throw new Error("Usage: gxc ws drive export --file-id <id> --mime-type <pdf|md|...> --out <file>");
+      }
+      writeJson(
+        await exportDriveFile({
+          fileId,
+          mimeType,
+          outPath,
+          profile: flags.profile,
+          dryRun,
+        })
+      );
+      return;
+    }
+    if (service === "drive" && action === "upload") {
+      const filePath = flags.file ?? flags.upload;
+      if (!filePath) {
+        throw new Error("Usage: gxc ws drive upload --file <path> [--name <name>] [--folder <id>]");
+      }
+      writeJson(
+        await uploadDriveFile({
+          filePath,
+          name: flags.name,
+          folderId: flags.folder,
+          profile: flags.profile,
+          dryRun,
+        })
+      );
+      return;
+    }
+    throw new Error(`Unknown ws command: "${rest.join(" ")}". Use: gmail send, drive export, drive upload`);
   }
 
   if (cmd === "open") {
@@ -233,7 +309,14 @@ async function main() {
       return;
     }
     if (sub === "index") {
-      const targets = args.length > 0 ? args : DEFAULT_GCP_SERVICES;
+      const targets =
+        args.length > 0
+          ? args
+          : boolFlags.has("all-defaults")
+            ? [...DEFAULT_GCP_SERVICES, ...DEFAULT_WORKSPACE_SERVICES]
+            : boolFlags.has("workspace")
+              ? DEFAULT_WORKSPACE_SERVICES
+              : DEFAULT_GCP_SERVICES;
       writeJson(await indexServices(targets));
       return;
     }
