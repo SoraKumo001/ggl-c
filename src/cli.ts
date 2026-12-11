@@ -136,7 +136,7 @@ async function getPackageVersion(): Promise<string> {
 
 async function installSkill(targetDir: string) {
   const srcSkill = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "SKILL.md");
-  const destDir = join(resolve(targetDir), "gxc");
+  const destDir = join(resolve(targetDir), "ggl-c");
   const destFile = join(destDir, "SKILL.md");
   await mkdir(destDir, { recursive: true });
   await copyFile(srcSkill, destFile);
@@ -164,27 +164,27 @@ async function main() {
     process.stderr.write(
       `${[
         "Usage:",
-        "  gxc --version",
-        "  gxc init [--project id] [--location loc] [--zone zone] [--force]",
-        "  gxc skills install --dir <path>",
-        "  gxc auth <setup|login|service-account|use|list|bundles|status|logout> [--profile name] [--bundle name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
-        "  gxc cli search <query> [--service <name>] [--limit 10]",
-        "  gxc cli index [service...] [--workspace] [--firebase] [--all-defaults]",
-        "  gxc secret <get|set> <name> [--version latest] [--value text] [--project id] [--dry-run]",
-        "  gxc bq query <sql> [--project id] [--location loc] [--max-results N] [--dry-run]",
-        "  gxc ws gmail send --to <email> --subject <text> --body <text> [--cc ...] [--bcc ...] [--dry-run]",
-        "  gxc ws drive export --file-id <id> --mime-type <pdf|md|docx|xlsx|csv|...> --out <file> [--dry-run]",
-        "  gxc ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
-        "  gxc fb firestore <get|set> --doc <col/id> [--body '{...}'] [--project id] [--database (default)] [--dry-run]",
-        "  gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text> [--project id] [--dry-run]",
-        "  gxc gcs <ls|cp|rm|cat> [gs://bucket/path...] [--recursive] [--resumable] [--dry-run]",
-        "  gxc cache clear",
-        "  gxc schema <service[@version]> <resource...> <method> [--depth 3]",
-        "  gxc services list [--all]",
-        "  gxc open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|firebase|dashboard] [--project id] [--api name] [--print]",
-        "  gxc raw <METHOD> <URL> [--body '{...}'|@file|-] [--fields '...'] [--quota-project id] [--wait] [--dry-run]",
-        "  gxc mcp [--read-only] [--profile name]",
-        "  gxc <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--format json|table|csv] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--quota-project id] [--max-bytes N] [--dry-run]",
+        "  ggl-c --version",
+        "  ggl-c init [--project id] [--location loc] [--zone zone] [--force]",
+        "  ggl-c skills install --dir <path>",
+        "  ggl-c auth <setup|login|service-account|use|list|bundles|status|logout> [--profile name] [--bundle name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
+        "  ggl-c cli search <query> [--service <name>] [--limit 10]",
+        "  ggl-c cli index [service...] [--workspace] [--firebase] [--all-defaults]",
+        "  ggl-c secret <get|set> <name> [--version latest] [--value text] [--project id] [--dry-run]",
+        "  ggl-c bq query <sql> [--project id] [--location loc] [--max-results N] [--dry-run]",
+        "  ggl-c ws gmail send --to <email> --subject <text> --body <text> [--cc ...] [--bcc ...] [--dry-run]",
+        "  ggl-c ws drive export --file-id <id> --mime-type <pdf|md|docx|xlsx|csv|...> --out <file> [--dry-run]",
+        "  ggl-c ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
+        "  ggl-c fb firestore <get|set> --doc <col/id> [--body '{...}'] [--project id] [--database (default)] [--dry-run]",
+        "  ggl-c fb fcm send (--token <t> | --topic <t>) --title <text> --body <text> [--project id] [--dry-run]",
+        "  ggl-c gcs <ls|cp|rm|cat> [gs://bucket/path...] [--recursive] [--resumable] [--dry-run]",
+        "  ggl-c cache clear",
+        "  ggl-c schema <service[@version]> <resource...> <method> [--depth 3]",
+        "  ggl-c services list [--all]",
+        "  ggl-c open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|firebase|dashboard] [--project id] [--api name] [--print]",
+        "  ggl-c raw <METHOD> <URL> [--body '{...}'|@file|-] [--fields '...'] [--quota-project id] [--wait] [--dry-run]",
+        "  ggl-c mcp [--read-only] [--profile name]",
+        "  ggl-c <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--format json|table|csv] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--quota-project id] [--max-bytes N] [--dry-run]",
       ].join("\n")}\n`,
     );
     process.exit(cmd ? 0 : 1);
@@ -193,7 +193,7 @@ async function main() {
   if (cmd === "skills") {
     if (rest[0] === "install") {
       const dir = flags.dir ?? rest[1];
-      if (!dir) throw new Error("Usage: gxc skills install --dir <skills-folder>");
+      if (!dir) throw new Error("Usage: ggl-c skills install --dir <skills-folder>");
       writeJson(await installSkill(dir));
       return;
     }
