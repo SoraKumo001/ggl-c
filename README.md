@@ -1,84 +1,256 @@
 # ggl-c
 
-Agentic CLI for Google Cloud, Google Workspace, Firebase, and Cloud Storage REST APIs powered by the Google API Discovery Service.
+An agentic, zero-`gcloud` CLI and MCP server for **Google Cloud**, **Google Workspace**, **Firebase**, and **Cloud Storage** REST APIs, powered by the Google API Discovery Service.
 
-## Features
+## Why `ggl-c`?
 
-- **Dynamic Discovery**: Covers Google REST APIs directly from Google Discovery Documents (`<service>@<version>` supported) with local 24h caching (`~/.cache/gxc/discovery/`).
-- **Raw HTTP Fallback**: `ggl-c raw <METHOD> <URL>` calls any Google REST API endpoint absent from Discovery using the same auth, `--dry-run`, and error hints.
-- **Local FTS5 Command Search**: `ggl-c cli search "<intent>"` powered by Node.js built-in `node:sqlite`.
-- **Compact Schema Introspection**: `ggl-c schema <service> <resource...> <method>` expands `$ref` with depth & cycle guards.
-- **Service Helpers**:
-  - **Workspace (`ws`)**: `gmail send`, `drive export`, `drive upload`
-  - **Firebase (`fb`)**: `firestore get/set`, `fcm send`
-  - **Cloud Storage (`gcs`)**: `ls`, `cp` (8 MiB resumable upload & recursive parallel copy), `rm`, `cat`
-  - **Secret Manager (`secret`)**: `get` / `set` with automatic Base64 decode/encode
-  - **BigQuery (`bq`)**: `query` with typed JSON row flattening
-- **Agent-Friendly I/O**: Strict `stdout` (JSON by default, or `--format json|table|csv`) / `stderr` (diagnostics & structured error hints) separation, `--dry-run`, `--fields`, `--max-bytes`, `--page-all` (NDJSON), and `--wait` (LRO polling).
-- **Media Transfer**: `--upload <file>` (simple / multipart) and `--download <file>` (`alt=media`).
-- **Project Config**: TypeScript-native `gxc.config.ts` with `--env` switching for default `project`, `location`, and `zone`.
-- **Console Shortcuts**: `ggl-c open <target>` opens Google Cloud / Firebase Console pages directly in the browser.
-- **Agent Skills Installer**: `ggl-c skills install --dir <path>` copies the bundled `SKILL.md` for AI agents.
-- **Zero-Dep MCP Server**: `ggl-c mcp [--read-only]` exposes `gxc_search`, `gxc_schema`, `gxc_call`, and `gxc_raw` over stdio JSON-RPC 2.0.
+- **No `gcloud` required**: Built-in OAuth 2.0 + PKCE browser login and Service Account JWT auth (with ADC and `GXC_ACCESS_TOKEN` fallbacks).
+- **Covers 300+ Google REST APIs**: Dynamically resolves endpoints from Google Discovery Documents (`<service>@<version>` supported) with 24-hour local caching (`~/.cache/gxc/discovery/`).
+- **Ergonomic Service Helpers**: Built-in shortcuts for Cloud Storage (`gcs`), BigQuery (`bq`), Secret Manager (`secret`), Workspace (`ws`), and Firebase (`fb`).
+- **Human & Agent Friendly**: Outputs clean JSON by default, or switch to `--format table` / `--format csv` for human inspection. Includes `--dry-run` previews, `--fields` projection, `--wait` LRO polling, and `--page-all` pagination.
+- **Built-in MCP Server**: Expose Google API search, schema inspection, and execution over stdio JSON-RPC 2.0 (`ggl-c mcp`).
 
-## Requirements
+## Installation
 
-- Node.js 22+
-- No `gcloud` required — authenticate directly via `ggl-c auth login` (OAuth 2.0 + PKCE) or `ggl-c auth service-account <key.json>` (ADC and `GXC_ACCESS_TOKEN` are also supported as fallbacks; credentials are stored under `~/.config/gxc/`).
-
-## Quick Start
+Requires **Node.js 22+**.
 
 ```bash
+# Global install (recommended)
 pnpm add -g ggl-c
-# or from source:
+# or: npm install -g ggl-c
+
+# Or build from source
 pnpm install
 pnpm run build
 pnpm link --global
+```
 
-# Authenticate without gcloud (browser OAuth or service account)
-ggl-c open oauth-personal
-ggl-c auth login --client-secret ./client_secret.json --bundle gcp,workspace-readonly
-# or: ggl-c auth service-account ./service-account-key.json
-ggl-c auth status
+Verify installation:
 
-# Index Workspace & Firebase APIs
+```bash
+ggl-c --version
+ggl-c --help
+```
+
+## Authentication
+
+Credentials are stored locally under `~/.config/gxc/`. Multiple named profiles are supported via `--profile <name>`.
+
+### Option 1: Browser OAuth 2.0 (Desktop Client)
+
+1. Open Google Auth Platform to create/download a Desktop OAuth client JSON:
+   ```bash
+   ggl-c open oauth-personal
+   ```
+2. Log in with the required scope bundles (`gcp`, `firebase`, `workspace`, `workspace-readonly`, `searchconsole`):
+   ```bash
+   # Save client secret once (optional) and log in
+   ggl-c auth login --client-secret ./client_secret.json --bundle gcp,workspace-readonly
+
+   # View available scope bundles
+   ggl-c auth bundles
+   ```
+   Pass `--no-browser` in headless/SSH environments to print the authorization URL instead of opening a browser.
+
+### Option 2: Service Account Key
+
+```bash
+ggl-c auth service-account ./service-account-key.json --bundle gcp
+```
+
+### Managing Profiles & Status
+
+```bash
+ggl-c auth status               # Check active profile and token status
+ggl-c auth list                 # List saved profiles
+ggl-c auth use prod             # Switch active profile
+ggl-c auth logout               # Remove active profile credentials
+```
+
+> **Fallback auth**: If no profile is configured, `ggl-c` automatically falls back to `GXC_ACCESS_TOKEN` or Application Default Credentials (ADC).
+
+## Common Global Flags
+
+| Flag | Description |
+| :--- | :--- |
+| `--format <json\|table\|csv>` | Output format (`json` by default; `table` and `csv` are great for human reading) |
+| `--dry-run` | Preview HTTP method, URL, headers, and body without executing |
+| `--project <id>` | Override default GCP / Firebase project ID |
+| `--location <loc>` | Override default region/location (e.g., `asia-northeast1`) |
+| `--env <name>` | Select environment block from `gxc.config.ts` |
+| `--profile <name>` | Use a specific auth profile for this command |
+| `--fields <expr>` | Partial response projection (e.g., `"items(name,status)"`) |
+| `--max-bytes <N>` | Truncate output exceeding `N` bytes (also via `GXC_MAX_BYTES`) |
+| `--quota-project <id>` | Set `X-Goog-User-Project` header (`--no-quota-project` to disable) |
+| `--wait` | Poll Long-Running Operations (LROs) until completion |
+| `--page-all` | Fetch all pages and stream as NDJSON |
+
+## Service Helpers
+
+### Cloud Storage (`gcs`)
+
+Supports `gs://` URIs, recursive directory transfers, parallel uploads, and automatic 8 MiB chunked resumable uploads.
+
+```bash
+# List buckets or objects
+ggl-c gcs ls --project my-proj --format table
+ggl-c gcs ls gs://my-bucket/assets/ --format table
+
+# Upload / download files or directories
+ggl-c gcs cp ./app.js gs://my-bucket/app.js
+ggl-c gcs cp ./dist gs://my-bucket/release/ --recursive --concurrency 4
+ggl-c gcs cp ./large.zip gs://my-bucket/large.zip --resumable
+ggl-c gcs cp gs://my-bucket/app.js ./downloaded.js
+
+# Server-side copy between buckets
+ggl-c gcs cp gs://src-bucket/a.txt gs://dst-bucket/a.txt
+
+# Print object contents or delete
+ggl-c gcs cat gs://my-bucket/config.json
+ggl-c gcs rm gs://my-bucket/old.txt
+```
+
+### BigQuery (`bq`)
+
+Executes Standard SQL and flattens BigQuery's `{ schema, rows: [{ f: [{ v }] }] }` response into typed JSON objects.
+
+```bash
+ggl-c bq query "SELECT name, count FROM my_dataset.users LIMIT 10" \
+  --project my-proj \
+  --location US \
+  --format table
+
+# Export query results as CSV
+ggl-c bq query "SELECT id, email FROM my_dataset.users" --format csv > users.csv
+```
+
+### Secret Manager (`secret`)
+
+Automatically handles Base64 decoding on `get` and encoding on `set`.
+
+```bash
+# Read latest (or specific) secret version
+ggl-c secret get API_KEY --project my-proj
+ggl-c secret get API_KEY --version 2 --project my-proj
+
+# Add a new secret version
+ggl-c secret set API_KEY --value "super-secret-value" --project my-proj
+```
+
+### Google Workspace (`ws`)
+
+Requires `workspace` or `workspace-readonly` scope bundle.
+
+```bash
+# Send an email via Gmail (supports UTF-8 subjects, --cc, --bcc, --from)
+ggl-c ws gmail send \
+  --to alice@example.com \
+  --subject "Weekly Report" \
+  --body "Hello Alice!"
+
+# Export Google Docs / Sheets / Slides (pdf, md, docx, xlsx, csv, txt, html, pptx)
+ggl-c ws drive export --file-id <file-id> --mime-type pdf --out ./report.pdf
+ggl-c ws drive export --file-id <sheet-id> --mime-type csv --out ./data.csv
+
+# Upload a file to Google Drive
+ggl-c ws drive upload --file ./notes.md --name "Notes.md" --folder <folder-id>
+```
+
+### Firebase (`fb`)
+
+Requires `firebase` (or `gcp`) scope bundle.
+
+```bash
+# Firestore document get / set (automatically converts JSON <-> Firestore Value types)
+ggl-c fb firestore get --project my-proj --doc users/alice
+ggl-c fb firestore set --project my-proj --doc users/alice --body '{"name":"Alice","age":30}'
+
+# Send a push notification via Firebase Cloud Messaging (FCM v1)
+ggl-c fb fcm send --project my-proj --topic news --title "Release" --body "v1.0 is live!"
+ggl-c fb fcm send --project my-proj --token <device-token> --title "Alert" --body "Check dashboard"
+```
+
+## Generic Discovery API Usage
+
+Any Google REST API exposed via Google Discovery can be searched, inspected, and called directly.
+
+### 1. Index & Search Commands
+
+```bash
+# List available APIs in Google Discovery
+ggl-c services list --format table
+ggl-c services list --all --format table   # include non-preferred versions
+
+# Build local FTS5 search index (core GCP services are auto-indexed on first search)
 ggl-c cli index --workspace
 ggl-c cli index --firebase
+ggl-c cli index --all-defaults
+ggl-c cli index bigquery youtube         # index specific services
 
-# Workspace helpers
-ggl-c ws gmail send --to alice@example.com --subject "Hello" --body "Test" --dry-run
-ggl-c ws drive export --file-id <id> --mime-type pdf --out ./doc.pdf --dry-run
+# Search commands by intent
+ggl-c cli search "cloud run services" --limit 10
+ggl-c cli search "list messages" --service gmail
+```
 
-# Firebase helpers
-ggl-c fb firestore set --project my-proj --doc users/alice --body '{"name":"Alice","age":30}' --dry-run
-ggl-c fb fcm send --project my-proj --topic news --title "Hi" --body "Hello" --dry-run
+### 2. Inspect Parameters & Request Schema
 
-# Cloud Storage helpers (gs:// URI, resumable upload, recursive copy)
-ggl-c gcs ls gs://my-bucket/assets/ --dry-run
-ggl-c gcs cp ./dist gs://my-bucket/release/ --recursive --dry-run
-ggl-c gcs cat gs://my-bucket/config.json --dry-run
-
-# Secret Manager & BigQuery helpers
-ggl-c secret get API_KEY --project my-proj --dry-run
-ggl-c bq query "SELECT 1 AS n" --project my-proj --format table --dry-run
-
-# Search commands (auto-indexes core Google Cloud services on first run)
-ggl-c cli search "cloud run services"
-
-# Inspect parameters & request body schema
+```bash
 ggl-c schema run projects locations services create
+ggl-c schema iam@v1 projects serviceAccounts create --depth 4
+```
 
-# Preview a request without executing
+### 3. Execute Any Endpoint
+
+```bash
+# GET with --fields projection and --format table
 ggl-c run projects locations services list \
   --parent projects/my-project/locations/asia-northeast1 \
   --fields "services(name,uri)" \
-  --dry-run
+  --format table
 
-# Install agent skill
-ggl-c skills install --dir ./.agents/skills
+# Pin a specific API version with <service>@<version>
+ggl-c iam@v1 projects serviceAccounts list --name projects/my-project
+
+# Pass JSON body inline, from file (@file), or from stdin (-)
+ggl-c compute instances insert --project my-proj --zone asia-northeast1-a --body @vm.json --wait --dry-run
+cat payload.json | ggl-c pubsub projects topics publish --topic projects/my-proj/topics/my-topic --body -
+
+# Media upload / download on Discovery methods
+ggl-c drive files create --upload ./photo.png --body '{"name":"photo.png"}'
+ggl-c drive files get --fileId <id> --download ./photo.png
 ```
 
+### 4. Raw HTTP Fallback
+
+For Google REST endpoints absent from Discovery:
+
+```bash
+ggl-c raw GET "https://example.googleapis.com/v1/projects/my-proj/items" --dry-run
+ggl-c raw POST "https://example.googleapis.com/v1/items" --body '{"name":"demo"}' --wait
+```
+
+## Console Shortcuts (`open`)
+
+Quickly open Google Cloud / Firebase Console pages in your browser (pass `--print` to output the URL without opening):
+
+```bash
+ggl-c open oauth --project my-proj
+ggl-c open oauth-personal
+ggl-c open firebase --project my-proj
+ggl-c open library --api run.googleapis.com --project my-proj
+```
+
+Available targets: `oauth`, `oauth-personal`, `oauth-clients`, `credentials`, `library`, `iam`, `serviceaccounts`, `billing`, `firebase`, `dashboard`.
+
 ## Configuration (`gxc.config.ts`)
+
+Generate a starter config in the current directory:
+
+```bash
+ggl-c init --project my-dev-project --location asia-northeast1 --zone asia-northeast1-a
+```
+
+Example `gxc.config.ts`:
 
 ```ts
 import { defineConfig } from "ggl-c";
@@ -87,6 +259,7 @@ export default defineConfig({
   project: "my-dev-project",
   location: "asia-northeast1",
   zone: "asia-northeast1-a",
+  quotaProject: "my-billing-project",
   env: {
     prod: {
       project: "my-prod-project",
@@ -96,7 +269,13 @@ export default defineConfig({
 });
 ```
 
-## MCP Server
+Switch environments with `--env prod` (or `GXC_ENV=prod`).
+
+## AI Agent Integration (MCP & Skills)
+
+### MCP Server
+
+`ggl-c mcp` starts a zero-dependency stdio JSON-RPC 2.0 MCP server exposing `gxc_search`, `gxc_schema`, `gxc_call`, and `gxc_raw`.
 
 ```json
 {
@@ -108,3 +287,23 @@ export default defineConfig({
   }
 }
 ```
+
+Pass `--read-only` (`["mcp", "--read-only"]`) to block all non-GET/HEAD requests.
+
+### Agent Skills
+
+Install the bundled `SKILL.md` for Claude Code, Cursor, Gemini CLI, or other Agent Skills-compatible tools:
+
+```bash
+ggl-c skills install --dir ./.agents/skills
+```
+
+## Cache & Environment Variables
+
+- `GXC_ACCESS_TOKEN`: Bearer token fallback when no auth profile is active
+- `GXC_ENV`: Default `--env` name from `gxc.config.ts`
+- `GXC_MAX_BYTES`: Default `--max-bytes` output limit
+- Clear Discovery & SQLite FTS5 caches (`~/.cache/gxc/`):
+  ```bash
+  ggl-c cache clear
+  ```
