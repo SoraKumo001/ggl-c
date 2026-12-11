@@ -15,10 +15,12 @@ import {
 } from "./auth.js";
 import { listServices } from "./discovery.js";
 import { executeApiCall, executeRawCall } from "./executor.js";
+import { fcmSend, firestoreGet, firestoreSet } from "./firebase.js";
 import { runMcpServer } from "./mcp.js";
 import { openConsolePage } from "./open.js";
 import { inspectMethodSchema } from "./schema.js";
 import {
+  DEFAULT_FIREBASE_SERVICES,
   DEFAULT_GCP_SERVICES,
   DEFAULT_WORKSPACE_SERVICES,
   indexServices,
@@ -130,14 +132,16 @@ async function main() {
         "  gxc init [--project id] [--location loc] [--zone zone] [--force]",
         "  gxc auth <setup|login|service-account|use|list|bundles|status|logout> [--profile name] [--bundle name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
         "  gxc cli search <query> [--service <name>] [--limit 10]",
-        "  gxc cli index [service...] [--workspace] [--all-defaults]",
+        "  gxc cli index [service...] [--workspace] [--firebase] [--all-defaults]",
         "  gxc ws gmail send --to <email> --subject <text> --body <text> [--cc ...] [--bcc ...] [--dry-run]",
         "  gxc ws drive export --file-id <id> --mime-type <pdf|md|docx|xlsx|csv|...> --out <file> [--dry-run]",
         "  gxc ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
+        "  gxc fb firestore <get|set> --doc <col/id> [--body '{...}'] [--project id] [--database (default)] [--dry-run]",
+        "  gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text> [--project id] [--dry-run]",
         "  gxc cache clear",
         "  gxc schema <service[@version]> <resource...> <method> [--depth 3]",
         "  gxc services list [--all]",
-        "  gxc open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|dashboard] [--project id] [--api name] [--print]",
+        "  gxc open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|firebase|dashboard] [--project id] [--api name] [--print]",
         "  gxc raw <METHOD> <URL> [--body '{...}'|@file|-] [--fields '...'] [--quota-project id] [--wait] [--dry-run]",
         "  gxc mcp [--read-only] [--profile name]",
         "  gxc <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--quota-project id] [--max-bytes N] [--dry-run]",
@@ -284,6 +288,65 @@ async function main() {
     throw new Error(`Unknown ws command: "${rest.join(" ")}". Use: gmail send, drive export, drive upload`);
   }
 
+  if (cmd === "fb") {
+    const [service, action] = rest;
+    const dryRun = boolFlags.has("dry-run");
+
+    if (service === "firestore" && action === "get") {
+      if (!flags.doc) throw new Error("Usage: gxc fb firestore get --doc <collection/id> [--project id]");
+      writeJson(
+        await firestoreGet({
+          docPath: flags.doc,
+          project: flags.project,
+          database: flags.database,
+          env: flags.env,
+          profile: flags.profile,
+          dryRun,
+        }),
+        { maxBytes }
+      );
+      return;
+    }
+    if (service === "firestore" && action === "set") {
+      if (!flags.doc || !flags.body) {
+        throw new Error("Usage: gxc fb firestore set --doc <collection/id> --body '{...}' [--project id]");
+      }
+      const data = (await loadBody(flags.body)) as Record<string, unknown>;
+      writeJson(
+        await firestoreSet({
+          docPath: flags.doc,
+          data,
+          project: flags.project,
+          database: flags.database,
+          env: flags.env,
+          profile: flags.profile,
+          dryRun,
+        })
+      );
+      return;
+    }
+    if (service === "fcm" && action === "send") {
+      if ((!flags.token && !flags.topic) || !flags.title || flags.body === undefined) {
+        throw new Error("Usage: gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text>");
+      }
+      writeJson(
+        await fcmSend({
+          token: flags.token,
+          topic: flags.topic,
+          title: flags.title,
+          body: flags.body,
+          data: flags.data ? (JSON.parse(flags.data) as Record<string, string>) : undefined,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          dryRun,
+        })
+      );
+      return;
+    }
+    throw new Error(`Unknown fb command: "${rest.join(" ")}". Use: firestore get, firestore set, fcm send`);
+  }
+
   if (cmd === "open") {
     const target = rest[0] ?? "dashboard";
     const result = await openConsolePage(target, {
@@ -313,10 +376,12 @@ async function main() {
         args.length > 0
           ? args
           : boolFlags.has("all-defaults")
-            ? [...DEFAULT_GCP_SERVICES, ...DEFAULT_WORKSPACE_SERVICES]
-            : boolFlags.has("workspace")
-              ? DEFAULT_WORKSPACE_SERVICES
-              : DEFAULT_GCP_SERVICES;
+            ? [...DEFAULT_GCP_SERVICES, ...DEFAULT_WORKSPACE_SERVICES, ...DEFAULT_FIREBASE_SERVICES]
+            : boolFlags.has("firebase")
+              ? DEFAULT_FIREBASE_SERVICES
+              : boolFlags.has("workspace")
+                ? DEFAULT_WORKSPACE_SERVICES
+                : DEFAULT_GCP_SERVICES;
       writeJson(await indexServices(targets));
       return;
     }

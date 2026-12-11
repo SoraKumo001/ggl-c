@@ -17,6 +17,12 @@ const DEFAULT_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
 
 export const SCOPE_BUNDLES: Record<string, string[]> = {
   gcp: ["https://www.googleapis.com/auth/cloud-platform"],
+  firebase: [
+    "https://www.googleapis.com/auth/firebase",
+    "https://www.googleapis.com/auth/datastore",
+    "https://www.googleapis.com/auth/firebase.messaging",
+    "https://www.googleapis.com/auth/cloud-platform",
+  ],
   searchconsole: ["https://www.googleapis.com/auth/webmasters"],
   "workspace-readonly": [
     "https://www.googleapis.com/auth/drive.readonly",

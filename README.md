@@ -39,6 +39,11 @@ gxc cli index --workspace
 gxc ws gmail send --to alice@example.com --subject "Hello" --body "Test" --dry-run
 gxc ws drive export --file-id <id> --mime-type pdf --out ./doc.pdf --dry-run
 
+# Firebase indexing & helpers
+gxc cli index --firebase
+gxc fb firestore set --project my-proj --doc users/alice --body '{"name":"Alice","age":30}' --dry-run
+gxc fb fcm send --project my-proj --topic news --title "Hi" --body "Hello" --dry-run
+
 # Search commands (auto-indexes core Google Cloud services on first run)
 gxc cli search "cloud run services"
 

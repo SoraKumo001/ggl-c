@@ -6,6 +6,7 @@ import { buildRequestUrl, parseServiceSpec } from "../dist/discovery.js";
 import { formatApiError } from "../dist/errors.js";
 import { executeRawCall } from "../dist/executor.js";
 import { fetchWithRetry } from "../dist/http.js";
+import { fromFirestoreFields, toFirestoreFields } from "../dist/firebase.js";
 import { isPendingOperation } from "../dist/lro.js";
 import { openConsolePage } from "../dist/open.js";
 import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
@@ -162,5 +163,28 @@ describe("workspace helpers & scope bundles", () => {
       resolveExportMime("xlsx"),
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     );
+  });
+});
+
+describe("firebase helpers", () => {
+  it("round-trips nested JSON through Firestore Value encoding", () => {
+    const input = {
+      name: "Alice",
+      age: 30,
+      score: 9.5,
+      active: true,
+      tags: ["dev", "gcp"],
+      meta: { role: "admin", empty: null },
+    };
+    const fields = toFirestoreFields(input);
+    assert.deepEqual(fields.name, { stringValue: "Alice" });
+    assert.deepEqual(fields.age, { integerValue: "30" });
+    assert.deepEqual(fields.score, { doubleValue: 9.5 });
+    assert.deepEqual(fromFirestoreFields(fields), input);
+  });
+
+  it("builds Firebase Console URL with project", async () => {
+    const res = await openConsolePage("firebase", { project: "my-fb-app", printOnly: true });
+    assert.equal(res.url, "https://console.firebase.google.com/project/my-fb-app/overview");
   });
 });

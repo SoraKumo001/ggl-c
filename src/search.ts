@@ -36,6 +36,22 @@ export const DEFAULT_WORKSPACE_SERVICES = [
   "forms",
 ];
 
+export const DEFAULT_FIREBASE_SERVICES = [
+  "firebase",
+  "firestore",
+  "firebasehosting",
+  "firebaseapphosting",
+  "fcm",
+  "firebasedatabase",
+  "firebaserules",
+  "firebasestorage",
+  "firebasedataconnect",
+  "firebaseappcheck",
+  "firebaseappdistribution",
+  "firebasecrashlytics",
+  "identitytoolkit",
+];
+
 async function openDb(): Promise<DatabaseSync> {
   await mkdir(DB_DIR, { recursive: true });
   const db = new DatabaseSync(DB_PATH);

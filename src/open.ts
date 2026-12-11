@@ -17,6 +17,10 @@ const TARGETS: Record<string, (project?: string, api?: string) => string> = {
   iam: (p) => withProject("https://console.cloud.google.com/iam-admin/iam", p),
   serviceaccounts: (p) => withProject("https://console.cloud.google.com/iam-admin/serviceaccounts", p),
   billing: (p) => withProject("https://console.cloud.google.com/billing", p),
+  firebase: (p) =>
+    p
+      ? `https://console.firebase.google.com/project/${encodeURIComponent(p)}/overview`
+      : "https://console.firebase.google.com/",
 };
 
 function withProject(baseUrl: string, project?: string): string {
