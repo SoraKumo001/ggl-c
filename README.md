@@ -1,0 +1,69 @@
+# gxc
+
+Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Service.
+
+## Features
+
+- **Dynamic Discovery**: Covers Google Cloud REST APIs directly from Google Discovery Documents with local 24h caching (`~/.cache/gxc/discovery/`).
+- **Local FTS5 Command Search**: `gxc cli search "<intent>"` powered by Node.js built-in `node:sqlite`.
+- **Compact Schema Introspection**: `gxc schema <service> <resource...> <method>` expands `$ref` with depth & cycle guards.
+- **Agent-Friendly I/O**: Strict `stdout` (JSON only) / `stderr` (diagnostics & structured error hints) separation, `--dry-run`, `--fields`, `--page-all` (NDJSON), and `--wait` (LRO polling).
+- **Media Transfer**: `--upload <file>` (simple / multipart) and `--download <file>` (`alt=media`).
+- **Project Config**: TypeScript-native `gxc.config.ts` with `--env` switching for default `project`, `location`, and `zone`.
+- **Zero-Dep MCP Server**: `gxc mcp` exposes `gxc_search`, `gxc_schema`, and `gxc_call` over stdio JSON-RPC 2.0.
+
+## Requirements
+
+- Node.js 22+
+- Application Default Credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`)
+
+## Quick Start
+
+```bash
+npm install
+npm run build
+npm link
+
+# Search commands (auto-indexes core Google Cloud services on first run)
+gxc cli search "cloud run services"
+
+# Inspect parameters & request body schema
+gxc schema run projects locations services create
+
+# Preview a request without executing
+gxc run projects locations services list \
+  --parent projects/my-project/locations/asia-northeast1 \
+  --fields "services(name,uri)" \
+  --dry-run
+```
+
+## Configuration (`gxc.config.ts`)
+
+```ts
+import { defineConfig } from "gxc";
+
+export default defineConfig({
+  project: "my-dev-project",
+  location: "asia-northeast1",
+  zone: "asia-northeast1-a",
+  env: {
+    prod: {
+      project: "my-prod-project",
+      location: "asia-northeast1",
+    },
+  },
+});
+```
+
+## MCP Server
+
+```json
+{
+  "mcpServers": {
+    "gxc": {
+      "command": "gxc",
+      "args": ["mcp"]
+    }
+  }
+}
+```

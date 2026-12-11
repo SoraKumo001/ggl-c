@@ -1,0 +1,160 @@
+#!/usr/bin/env node
+import { readFile } from "node:fs/promises";
+import { listServices } from "./discovery.js";
+import { executeApiCall } from "./executor.js";
+import { runMcpServer } from "./mcp.js";
+import { inspectMethodSchema } from "./schema.js";
+import { DEFAULT_GCP_SERVICES, indexServices, searchCommands } from "./search.js";
+
+function parseArgs(argv: string[]) {
+  const positional: string[] = [];
+  const flags: Record<string, string> = {};
+  const boolFlags = new Set<string>();
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+    const eqIdx = arg.indexOf("=");
+    if (eqIdx !== -1) {
+      flags[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
+    } else {
+      const key = arg.slice(2);
+      const next = argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        flags[key] = next;
+        i++;
+      } else {
+        boolFlags.add(key);
+      }
+    }
+  }
+  return { positional, flags, boolFlags };
+}
+
+function writeJson(data: unknown, pretty = Boolean(process.stdout.isTTY)) {
+  process.stdout.write(JSON.stringify(data, null, pretty ? 2 : 0) + "\n");
+}
+
+async function loadBody(bodyFlag?: string): Promise<unknown> {
+  if (!bodyFlag) return undefined;
+  if (bodyFlag === "-") {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  }
+  if (bodyFlag.startsWith("@")) {
+    return JSON.parse(await readFile(bodyFlag.slice(1), "utf8"));
+  }
+  return JSON.parse(bodyFlag);
+}
+
+async function main() {
+  const { positional, flags, boolFlags } = parseArgs(process.argv.slice(2));
+  const [cmd, ...rest] = positional;
+
+  if (!cmd || boolFlags.has("help")) {
+    process.stderr.write(
+      [
+        "Usage:",
+        "  gxc cli search <query> [--service <name>] [--limit 10]",
+        "  gxc cli index [service...]",
+        "  gxc schema <service> <resource...> <method> [--depth 3]",
+        "  gxc services list",
+        "  gxc mcp",
+        "  gxc <service> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--dry-run]",
+      ].join("\n") + "\n"
+    );
+    process.exit(cmd ? 0 : 1);
+  }
+
+  if (cmd === "mcp") {
+    await runMcpServer();
+    return;
+  }
+
+  if (cmd === "cli") {
+    const [sub, ...args] = rest;
+    if (sub === "search") {
+      const query = args.join(" ");
+      if (!query) throw new Error("Search query is required.");
+      const results = await searchCommands(query, {
+        service: flags.service,
+        limit: flags.limit ? Number(flags.limit) : 10,
+      });
+      writeJson(results);
+      return;
+    }
+    if (sub === "index") {
+      const targets = args.length > 0 ? args : DEFAULT_GCP_SERVICES;
+      writeJson(await indexServices(targets));
+      return;
+    }
+    throw new Error(`Unknown cli subcommand: "${sub}"`);
+  }
+
+  if (cmd === "schema") {
+    const depth = flags.depth ? Number(flags.depth) : 3;
+    writeJson(await inspectMethodSchema(rest, depth));
+    return;
+  }
+
+  if (cmd === "services" && rest[0] === "list") {
+    const items = await listServices();
+    writeJson(items.map(({ name, version, title }) => ({ name, version, title })));
+    return;
+  }
+
+  const body = await loadBody(flags.body);
+  const dryRun = boolFlags.has("dry-run");
+  const wait = boolFlags.has("wait");
+  const pageAll = boolFlags.has("page-all");
+  const timeoutSec = flags.timeout ? Number(flags.timeout) : 300;
+
+  if (!pageAll || dryRun) {
+    const result = await executeApiCall({
+      service: cmd,
+      segments: rest,
+      flags,
+      body,
+      dryRun,
+      wait,
+      timeoutSec,
+      env: flags.env,
+    });
+    writeJson(result);
+    return;
+  }
+
+  let pageToken: string | undefined = flags.pageToken;
+  do {
+    const reqFlags = pageToken ? { ...flags, pageToken } : flags;
+    const parsed = await executeApiCall({
+      service: cmd,
+      segments: rest,
+      flags: reqFlags,
+      body,
+      wait,
+      timeoutSec,
+      env: flags.env,
+    });
+    process.stdout.write(JSON.stringify(parsed) + "\n");
+    const next = (parsed as { nextPageToken?: unknown }).nextPageToken;
+    pageToken = typeof next === "string" ? next : undefined;
+    if (pageToken) process.stderr.write("Fetching next page...\n");
+  } while (pageToken);
+}
+
+main().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : String(err);
+  try {
+    // Already structured JSON from formatApiError
+    JSON.parse(message);
+    process.stderr.write(message + "\n");
+  } catch {
+    process.stderr.write(JSON.stringify({ error: message }) + "\n");
+  }
+  process.exit(1);
+});
