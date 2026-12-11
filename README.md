@@ -10,6 +10,7 @@ Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Servi
 - **Agent-Friendly I/O**: Strict `stdout` (JSON only) / `stderr` (diagnostics & structured error hints) separation, `--dry-run`, `--fields`, `--page-all` (NDJSON), and `--wait` (LRO polling).
 - **Media Transfer**: `--upload <file>` (simple / multipart) and `--download <file>` (`alt=media`).
 - **Project Config**: TypeScript-native `gxc.config.ts` with `--env` switching for default `project`, `location`, and `zone`.
+- **Console Shortcuts**: `gxc open <target>` opens Google Cloud Console pages (such as OAuth setup) directly in the browser.
 - **Zero-Dep MCP Server**: `gxc mcp` exposes `gxc_search`, `gxc_schema`, and `gxc_call` over stdio JSON-RPC 2.0.
 
 ## Requirements

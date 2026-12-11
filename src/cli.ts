@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { listServices } from "./discovery.js";
 import { executeApiCall } from "./executor.js";
 import { runMcpServer } from "./mcp.js";
+import { openConsolePage } from "./open.js";
 import { inspectMethodSchema } from "./schema.js";
 import { DEFAULT_GCP_SERVICES, indexServices, searchCommands } from "./search.js";
 
@@ -63,6 +64,7 @@ async function main() {
         "  gxc cli index [service...]",
         "  gxc schema <service> <resource...> <method> [--depth 3]",
         "  gxc services list",
+        "  gxc open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|dashboard] [--project id] [--api name] [--print]",
         "  gxc mcp",
         "  gxc <service> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--dry-run]",
       ].join("\n") + "\n"
@@ -72,6 +74,18 @@ async function main() {
 
   if (cmd === "mcp") {
     await runMcpServer();
+    return;
+  }
+
+  if (cmd === "open") {
+    const target = rest[0] ?? "dashboard";
+    const result = await openConsolePage(target, {
+      project: flags.project,
+      api: flags.api,
+      env: flags.env,
+      printOnly: boolFlags.has("print") || boolFlags.has("dry-run"),
+    });
+    writeJson(result);
     return;
   }
 
