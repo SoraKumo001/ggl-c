@@ -15,6 +15,7 @@
     "README.md",
     "LICENSE"
   ],
+  "packageManager": "pnpm@12.21.0",
   "engines": {
     "node": ">=22.0.0"
   },
@@ -23,7 +24,7 @@
     "dev": "tsc --watch",
     "lint": "biome check src test",
     "lint:fix": "biome check --write src test",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "pnpm run build && node --test test/*.test.mjs"
   },
   "repository": {
     "type": "git",

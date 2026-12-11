@@ -22,9 +22,9 @@ Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Servi
 ## Quick Start
 
 ```bash
-npm install
-npm run build
-npm link
+pnpm install
+pnpm run build
+pnpm link --global
 
 # Authenticate without gcloud (browser OAuth or service account)
 gxc open oauth-personal
