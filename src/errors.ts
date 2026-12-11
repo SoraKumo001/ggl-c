@@ -4,7 +4,7 @@ export function formatApiError(status: number, body: unknown) {
   let hint: string | undefined;
 
   if (status === 401) {
-    hint = "Run `gcloud auth application-default login` to refresh credentials.";
+    hint = "Run `gxc auth login` (or `gxc auth service-account <key.json>`) to refresh credentials.";
   } else if (status === 403) {
     const serviceDisabled = details.find(
       (d): d is { reason?: string; metadata?: Record<string, string> } =>

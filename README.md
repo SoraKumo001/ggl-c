@@ -17,7 +17,7 @@ Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Servi
 ## Requirements
 
 - Node.js 22+
-- Application Default Credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS`)
+- No `gcloud` required — authenticate directly via `gxc auth login` (OAuth 2.0 + PKCE) or `gxc auth service-account <key.json>` (ADC and `GXC_ACCESS_TOKEN` are also supported as fallbacks)
 
 ## Quick Start
 
@@ -25,6 +25,12 @@ Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Servi
 npm install
 npm run build
 npm link
+
+# Authenticate without gcloud (browser OAuth or service account)
+gxc open oauth-personal
+gxc auth login --client-secret ./client_secret.json
+# or: gxc auth service-account ./service-account-key.json
+gxc auth status
 
 # Search commands (auto-indexes core Google Cloud services on first run)
 gxc cli search "cloud run services"

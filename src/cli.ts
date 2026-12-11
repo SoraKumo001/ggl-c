@@ -1,5 +1,12 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
+import {
+  getAuthStatus,
+  loginWithOAuth,
+  logoutAuth,
+  registerServiceAccount,
+  setupOAuthClient,
+} from "./auth.js";
 import { listServices } from "./discovery.js";
 import { executeApiCall, executeRawCall } from "./executor.js";
 import { runMcpServer } from "./mcp.js";
@@ -60,6 +67,7 @@ async function main() {
     process.stderr.write(
       [
         "Usage:",
+        "  gxc auth <setup|login|service-account|status|logout> [--client-secret file] [--scopes s1,s2] [--no-browser]",
         "  gxc cli search <query> [--service <name>] [--limit 10]",
         "  gxc cli index [service...]",
         "  gxc schema <service> <resource...> <method> [--depth 3]",
@@ -76,6 +84,44 @@ async function main() {
   if (cmd === "mcp") {
     await runMcpServer();
     return;
+  }
+
+  if (cmd === "auth") {
+    const [sub, arg] = rest;
+    const scopes = flags.scopes
+      ? flags.scopes.split(",").map((s) => s.trim()).filter(Boolean)
+      : undefined;
+
+    if (sub === "setup") {
+      const file = arg ?? flags["client-secret"];
+      if (!file) throw new Error("Usage: gxc auth setup <client_secret.json>");
+      writeJson(await setupOAuthClient(file));
+      return;
+    }
+    if (sub === "login") {
+      writeJson(
+        await loginWithOAuth({
+          clientSecretFile: arg ?? flags["client-secret"],
+          scopes,
+          noBrowser: boolFlags.has("no-browser"),
+        })
+      );
+      return;
+    }
+    if (sub === "service-account") {
+      if (!arg) throw new Error("Usage: gxc auth service-account <key.json> [--scopes ...]");
+      writeJson(await registerServiceAccount(arg, scopes));
+      return;
+    }
+    if (sub === "status") {
+      writeJson(await getAuthStatus());
+      return;
+    }
+    if (sub === "logout") {
+      writeJson(await logoutAuth());
+      return;
+    }
+    throw new Error(`Unknown auth subcommand: "${sub ?? ""}". Use: setup, login, service-account, status, logout`);
   }
 
   if (cmd === "open") {
