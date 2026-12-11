@@ -1,4 +1,4 @@
-name: Release
+name: Release and Publish to npm
 
 on:
   push:
@@ -12,59 +12,79 @@ permissions:
   contents: write
   id-token: write
 
-jobs:
-  check:
-    runs-on: ubuntu-latest
-    outputs:
-      publish: ${{ steps.ver.outputs.publish }}
-      version: ${{ steps.ver.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - id: ver
-        shell: bash
-        run: |
-          NEW_VER=$(node -p "require('./package.json').version")
-          OLD_VER=$(git show HEAD~1:package.json 2>/dev/null | node -e "const fs=require('fs'); try { console.log(JSON.parse(fs.readFileSync(0,'utf8')).version); } catch { console.log(''); }")
-          echo "version=$NEW_VER" >> "$GITHUB_OUTPUT"
-          UNPUBLISHED=false
-          if ! npm view "ggl-c@${NEW_VER}" version >/dev/null 2>&1; then
-            UNPUBLISHED=true
-          fi
-          if [ "$UNPUBLISHED" = "true" ] && { [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$NEW_VER" != "$OLD_VER" ]; }; then
-            echo "Ready to publish ggl-c@${NEW_VER} (previous: ${OLD_VER:-none})"
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Skip publish (event=${{ github.event_name }}, OLD_VER=$OLD_VER, NEW_VER=$NEW_VER, UNPUBLISHED=$UNPUBLISHED)"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          fi
+concurrency:
+  group: "release"
+  cancel-in-progress: false
 
-  publish:
-    needs: check
-    if: needs.check.outputs.publish == 'true'
+jobs:
+  release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+
+      - name: Extract package version
+        id: pkg_version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Package version is $VERSION"
+
+      - name: Check if Git tag already exists
+        id: check_tag
+        run: |
+          TAG_NAME="v${{ steps.pkg_version.outputs.version }}"
+          if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Tag $TAG_NAME already exists. Skipping release."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Tag $TAG_NAME does not exist. Proceeding with release."
+          fi
+
+      - name: Install pnpm
+        if: steps.check_tag.outputs.exists == 'false'
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        if: steps.check_tag.outputs.exists == 'false'
+        uses: actions/setup-node@v7
         with:
           node-version: 24
+          cache: "pnpm"
           registry-url: "https://registry.npmjs.org"
-      - run: npm install -g npm@latest
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run lint
-      - run: pnpm test
-      - run: npm publish --provenance --access public
-      - name: Create and push Git tag
-        shell: bash
+
+      - name: Install dependencies
+        if: steps.check_tag.outputs.exists == 'false'
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Lint and test
+        if: steps.check_tag.outputs.exists == 'false'
         run: |
-          TAG="v${{ needs.check.outputs.version }}"
-          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git tag -a "$TAG" -m "Release $TAG"
-            git push origin "$TAG"
-          fi
+          pnpm run lint
+          pnpm test
+
+      - name: Publish to npm (via OIDC / Trusted Publisher)
+        if: steps.check_tag.outputs.exists == 'false'
+        run: pnpm publish --provenance --access public --no-git-checks
+
+      - name: Create and push Git tag
+        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="v${{ steps.pkg_version.outputs.version }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
+          git push origin "$TAG_NAME"
+
+      - name: Create GitHub Release
+        if: steps.check_tag.outputs.exists == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG_NAME="v${{ steps.pkg_version.outputs.version }}"
+          gh release create "$TAG_NAME" --title "$TAG_NAME" --generate-notes
