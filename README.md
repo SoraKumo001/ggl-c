@@ -44,6 +44,11 @@ gxc cli index --firebase
 gxc fb firestore set --project my-proj --doc users/alice --body '{"name":"Alice","age":30}' --dry-run
 gxc fb fcm send --project my-proj --topic news --title "Hi" --body "Hello" --dry-run
 
+# Cloud Storage helpers (gs:// URI, resumable upload, recursive copy)
+gxc gcs ls gs://my-bucket/assets/ --dry-run
+gxc gcs cp ./dist gs://my-bucket/release/ --recursive --dry-run
+gxc gcs cat gs://my-bucket/config.json --dry-run
+
 # Search commands (auto-indexes core Google Cloud services on first run)
 gxc cli search "cloud run services"
 

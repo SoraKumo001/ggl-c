@@ -16,6 +16,7 @@ import {
 import { listServices } from "./discovery.js";
 import { executeApiCall, executeRawCall } from "./executor.js";
 import { fcmSend, firestoreGet, firestoreSet } from "./firebase.js";
+import { gcsCat, gcsCp, gcsLs, gcsRm } from "./gcs.js";
 import { runMcpServer } from "./mcp.js";
 import { openConsolePage } from "./open.js";
 import { inspectMethodSchema } from "./schema.js";
@@ -138,6 +139,7 @@ async function main() {
         "  gxc ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
         "  gxc fb firestore <get|set> --doc <col/id> [--body '{...}'] [--project id] [--database (default)] [--dry-run]",
         "  gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text> [--project id] [--dry-run]",
+        "  gxc gcs <ls|cp|rm|cat> [gs://bucket/path...] [--recursive] [--resumable] [--dry-run]",
         "  gxc cache clear",
         "  gxc schema <service[@version]> <resource...> <method> [--depth 3]",
         "  gxc services list [--all]",
@@ -345,6 +347,52 @@ async function main() {
       return;
     }
     throw new Error(`Unknown fb command: "${rest.join(" ")}". Use: firestore get, firestore set, fcm send`);
+  }
+
+  if (cmd === "gcs") {
+    const [action, a1, a2] = rest;
+    const common = {
+      project: flags.project,
+      env: flags.env,
+      profile: flags.profile,
+      quotaProject: flags["quota-project"],
+      noQuotaProject: boolFlags.has("no-quota-project"),
+      dryRun: boolFlags.has("dry-run"),
+    };
+
+    if (action === "ls") {
+      writeJson(await gcsLs(a1, { ...common, fields: flags.fields }), { maxBytes });
+      return;
+    }
+    if (action === "rm") {
+      if (!a1) throw new Error("Usage: gxc gcs rm gs://<bucket>/<object>");
+      writeJson(await gcsRm(a1, common));
+      return;
+    }
+    if (action === "cat") {
+      if (!a1) throw new Error("Usage: gxc gcs cat gs://<bucket>/<object>");
+      const out = await gcsCat(a1, common);
+      if (typeof out === "string") {
+        process.stdout.write(out);
+      } else {
+        writeJson(out);
+      }
+      return;
+    }
+    if (action === "cp") {
+      if (!a1 || !a2) throw new Error("Usage: gxc gcs cp <src> <dst> [--recursive] [--resumable]");
+      writeJson(
+        await gcsCp(a1, a2, {
+          ...common,
+          recursive: boolFlags.has("recursive"),
+          resumable: boolFlags.has("resumable"),
+          concurrency: flags.concurrency ? Number(flags.concurrency) : undefined,
+        }),
+        { maxBytes }
+      );
+      return;
+    }
+    throw new Error(`Unknown gcs command: "${action ?? ""}". Use: ls, cp, rm, cat`);
   }
 
   if (cmd === "open") {

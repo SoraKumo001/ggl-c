@@ -7,6 +7,7 @@ import { formatApiError } from "../dist/errors.js";
 import { executeRawCall } from "../dist/executor.js";
 import { fetchWithRetry } from "../dist/http.js";
 import { fromFirestoreFields, toFirestoreFields } from "../dist/firebase.js";
+import { gcsCp, parseGsUri } from "../dist/gcs.js";
 import { isPendingOperation } from "../dist/lro.js";
 import { openConsolePage } from "../dist/open.js";
 import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
@@ -186,5 +187,25 @@ describe("firebase helpers", () => {
   it("builds Firebase Console URL with project", async () => {
     const res = await openConsolePage("firebase", { project: "my-fb-app", printOnly: true });
     assert.equal(res.url, "https://console.firebase.google.com/project/my-fb-app/overview");
+  });
+});
+
+describe("gcs helpers", () => {
+  it("parses gs:// URIs with and without object path", () => {
+    assert.deepEqual(parseGsUri("gs://my-bucket"), { bucket: "my-bucket", object: "" });
+    assert.deepEqual(parseGsUri("gs://my-bucket/a/b/c.png"), {
+      bucket: "my-bucket",
+      object: "a/b/c.png",
+    });
+  });
+
+  it("previews resumable upload in dryRun mode", async () => {
+    const res = await gcsCp("package.json", "gs://my-bucket/meta/", {
+      resumable: true,
+      dryRun: true,
+    });
+    assert.equal(res.dryRun, true);
+    assert.equal(res.uploadType, "resumable");
+    assert.match(res.url, /uploadType=resumable&name=meta%2Fpackage\.json/);
   });
 });
