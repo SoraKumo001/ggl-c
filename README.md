@@ -1,5 +1,11 @@
 # ggl-c
 
+[![npm version](https://img.shields.io/npm/v/ggl-c.svg)](https://www.npmjs.com/package/ggl-c)
+[![CI](https://github.com/SoraKumo001/ggl-c/actions/workflows/ci.yml/badge.svg)](https://github.com/SoraKumo001/ggl-c/actions/workflows/ci.yml)
+[![Release](https://github.com/SoraKumo001/ggl-c/actions/workflows/release.yml/badge.svg)](https://github.com/SoraKumo001/ggl-c/actions/workflows/release.yml)
+[![Node.js](https://img.shields.io/node/v/ggl-c.svg)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 An agentic, zero-`gcloud` CLI and MCP server for **Google Cloud**, **Google Workspace**, **Firebase**, and **Cloud Storage** REST APIs, powered by the Google API Discovery Service.
 
 ## Why `ggl-c`?
