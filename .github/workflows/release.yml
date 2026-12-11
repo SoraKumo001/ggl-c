@@ -6,9 +6,10 @@ on:
       - main
     paths:
       - "package.json"
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
@@ -27,11 +28,15 @@ jobs:
           NEW_VER=$(node -p "require('./package.json').version")
           OLD_VER=$(git show HEAD~1:package.json 2>/dev/null | node -e "const fs=require('fs'); try { console.log(JSON.parse(fs.readFileSync(0,'utf8')).version); } catch { console.log(''); }")
           echo "version=$NEW_VER" >> "$GITHUB_OUTPUT"
-          if [ "$NEW_VER" != "$OLD_VER" ] && ! npm view "ggl-c@${NEW_VER}" version >/dev/null 2>&1; then
-            echo "Version bumped: ${OLD_VER:-none} -> ${NEW_VER} (unpublished on npm)"
+          UNPUBLISHED=false
+          if ! npm view "ggl-c@${NEW_VER}" version >/dev/null 2>&1; then
+            UNPUBLISHED=true
+          fi
+          if [ "$UNPUBLISHED" = "true" ] && { [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$NEW_VER" != "$OLD_VER" ]; }; then
+            echo "Ready to publish ggl-c@${NEW_VER} (previous: ${OLD_VER:-none})"
             echo "publish=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Skip publish (OLD_VER=$OLD_VER, NEW_VER=$NEW_VER)"
+            echo "Skip publish (event=${{ github.event_name }}, OLD_VER=$OLD_VER, NEW_VER=$NEW_VER, UNPUBLISHED=$UNPUBLISHED)"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -41,6 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -50,4 +57,14 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
       - run: pnpm test
-      - run: pnpm publish --provenance --access public --no-git-checks
+      - run: npm publish --provenance --access public
+      - name: Create and push Git tag
+        shell: bash
+        run: |
+          TAG="v${{ needs.check.outputs.version }}"
+          if ! git rev-parse "$TAG" >/dev/null 2>&1; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$TAG" -m "Release $TAG"
+            git push origin "$TAG"
+          fi
