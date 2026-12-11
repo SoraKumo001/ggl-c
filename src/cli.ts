@@ -156,7 +156,7 @@ async function main() {
   }
 
   if (boolFlags.has("version") || cmd === "version") {
-    writeJson({ name: "gxc", version: await getPackageVersion() });
+    writeJson({ name: "ggl-c", version: await getPackageVersion() });
     return;
   }
 

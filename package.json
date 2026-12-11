@@ -1,13 +1,16 @@
 {
-  "name": "gxc",
+  "name": "ggl-c",
   "version": "0.1.0",
   "description": "Agentic CLI for Google Cloud REST APIs powered by Google API Discovery Service",
   "type": "module",
   "bin": {
-    "gxc": "./dist/cli.js"
+    "ggl-c": "./dist/cli.js"
   },
   "exports": {
     ".": "./dist/config.js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "dist",
@@ -24,11 +27,12 @@
     "dev": "tsc --watch",
     "lint": "biome check src test",
     "lint:fix": "biome check --write src test",
+    "prepublishOnly": "pnpm run build",
     "test": "pnpm run build && node --test test/*.test.mjs"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/SoraKumo001/gxc.git"
+    "url": "https://github.com/SoraKumo001/ggl-c.git"
   },
   "license": "MIT",
   "dependencies": {

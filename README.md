@@ -22,6 +22,8 @@ Agentic CLI for Google Cloud REST APIs powered by the Google API Discovery Servi
 ## Quick Start
 
 ```bash
+pnpm add -g ggl-c
+# or from source:
 pnpm install
 pnpm run build
 pnpm link --global
@@ -65,7 +67,7 @@ gxc run projects locations services list \
 ## Configuration (`gxc.config.ts`)
 
 ```ts
-import { defineConfig } from "gxc";
+import { defineConfig } from "ggl-c";
 
 export default defineConfig({
   project: "my-dev-project",
