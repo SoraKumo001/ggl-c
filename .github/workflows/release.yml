@@ -2,15 +2,43 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "package.json"
+
+permissions:
+  contents: read
+  id-token: write
 
 jobs:
-  publish:
+  check:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
+    outputs:
+      publish: ${{ steps.ver.outputs.publish }}
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: ver
+        shell: bash
+        run: |
+          NEW_VER=$(node -p "require('./package.json').version")
+          OLD_VER=$(git show HEAD~1:package.json 2>/dev/null | node -e "const fs=require('fs'); try { console.log(JSON.parse(fs.readFileSync(0,'utf8')).version); } catch { console.log(''); }")
+          echo "version=$NEW_VER" >> "$GITHUB_OUTPUT"
+          if [ "$NEW_VER" != "$OLD_VER" ] && ! npm view "ggl-c@${NEW_VER}" version >/dev/null 2>&1; then
+            echo "Version bumped: ${OLD_VER:-none} -> ${NEW_VER} (unpublished on npm)"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Skip publish (OLD_VER=$OLD_VER, NEW_VER=$NEW_VER)"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish:
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -18,10 +46,8 @@ jobs:
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
-          cache: pnpm
+      - run: npm install -g npm@latest
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
       - run: pnpm test
       - run: pnpm publish --provenance --access public --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
