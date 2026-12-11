@@ -95,13 +95,13 @@ export async function getServiceDoc(serviceSpec: string): Promise<DiscoveryDoc> 
   const all = await listServices(true);
   const hit = version
     ? all.find((s) => s.name === name && s.version === version)
-    : all.find((s) => s.name === name && s.preferred) ?? all.find((s) => s.name === name);
+    : (all.find((s) => s.name === name && s.preferred) ?? all.find((s) => s.name === name));
 
   if (!hit) {
     const available = all.filter((s) => s.name === name).map((s) => s.version);
     if (available.length > 0) {
       throw new Error(
-        `Version "${version}" not found for "${name}". Available: ${available.join(", ")}`
+        `Version "${version}" not found for "${name}". Available: ${available.join(", ")}`,
       );
     }
     throw new Error(`Unknown Google API service: "${serviceSpec}"`);
@@ -135,13 +135,15 @@ export function resolveMethod(doc: DiscoveryDoc, segments: string[]): DiscoveryM
 export function buildRequestUrl(
   doc: DiscoveryDoc,
   method: DiscoveryMethod,
-  flags: Record<string, string>
+  flags: Record<string, string>,
 ): string {
-  const base = doc.rootUrl.replace(/\/$/, "") + "/" + doc.servicePath.replace(/^\//, "");
+  const base = `${doc.rootUrl.replace(/\/$/, "")}/${doc.servicePath.replace(/^\//, "")}`;
   const expandedPath = method.path.replace(/\{(\+?)([^}]+)\}/g, (_, plus: string, key: string) => {
     const val = flags[key];
     if (!val) throw new Error(`Missing required path parameter: --${key}`);
-    return plus === "+" ? val.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(val);
+    return plus === "+"
+      ? val.split("/").map(encodeURIComponent).join("/")
+      : encodeURIComponent(val);
   });
 
   const url = new URL(expandedPath.replace(/^\//, ""), base);

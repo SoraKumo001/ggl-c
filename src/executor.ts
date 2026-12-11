@@ -30,7 +30,7 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
 
   if (opts.readOnly && !READ_ONLY_METHODS.has(method.httpMethod.toUpperCase())) {
     throw new Error(
-      `Blocked by --read-only mode: ${method.httpMethod} ${method.id} is a mutating operation.`
+      `Blocked by --read-only mode: ${method.httpMethod} ${method.id} is a mutating operation.`,
     );
   }
 
@@ -41,7 +41,7 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
   const explicitQuota = opts.quotaProject ?? effectiveFlags["quota-project"];
   const quotaProject = opts.noQuotaProject
     ? undefined
-    : explicitQuota ?? (isWorkspace ? undefined : config.quotaProject);
+    : (explicitQuota ?? (isWorkspace ? undefined : config.quotaProject));
 
   const uploadPath = effectiveFlags.upload;
   const downloadPath = effectiveFlags.download;
@@ -143,9 +143,7 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
   }
 
   const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
-  const quotaProject = opts.noQuotaProject
-    ? undefined
-    : opts.quotaProject ?? config.quotaProject;
+  const quotaProject = opts.noQuotaProject ? undefined : (opts.quotaProject ?? config.quotaProject);
 
   const parsedUrl = new URL(opts.url);
   if (opts.fields) parsedUrl.searchParams.set("fields", opts.fields);
@@ -197,7 +195,13 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
   const text = await res.text();
   let parsed: unknown = text ? JSON.parse(text) : {};
   if (opts.wait && isPendingOperation(parsed)) {
-    parsed = await waitForOperation(undefined, parsed, token, opts.timeoutSec ?? 300, parsedUrl.origin);
+    parsed = await waitForOperation(
+      undefined,
+      parsed,
+      token,
+      opts.timeoutSec ?? 300,
+      parsedUrl.origin,
+    );
   }
   return parsed;
 }

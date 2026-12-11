@@ -44,7 +44,10 @@ export interface GcsCommonOpts {
   dryRun?: boolean;
 }
 
-export async function gcsLs(uri: string | undefined, opts: GcsCommonOpts & { fields?: string } = {}) {
+export async function gcsLs(
+  uri: string | undefined,
+  opts: GcsCommonOpts & { fields?: string } = {},
+) {
   if (!uri || uri === "gs://") {
     const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
     const project = opts.project ?? config.project;
@@ -81,7 +84,10 @@ export async function gcsRm(uri: string, opts: GcsCommonOpts = {}) {
   });
 }
 
-export async function gcsCat(uri: string, opts: GcsCommonOpts = {}): Promise<string | Record<string, unknown>> {
+export async function gcsCat(
+  uri: string,
+  opts: GcsCommonOpts = {},
+): Promise<string | Record<string, unknown>> {
   const { bucket, object } = parseGsUri(uri);
   if (!object) throw new Error(`Object path is required for cat: "${uri}"`);
   const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(object)}?alt=media`;
@@ -98,7 +104,11 @@ export async function gcsCat(uri: string, opts: GcsCommonOpts = {}): Promise<str
   if (!res.ok) {
     const text = await res.text();
     let parsed: unknown = text;
-    try { parsed = JSON.parse(text); } catch { /* plain text */ }
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      /* plain text */
+    }
     throw new Error(JSON.stringify(formatApiError(res.status, parsed)));
   }
   return res.text();
@@ -163,11 +173,10 @@ export async function resumableUploadFile(opts: {
       const { bytesRead } = toRead > 0 ? await fh.read(buf, 0, toRead, offset) : { bytesRead: 0 };
       const chunk = Uint8Array.from(buf.subarray(0, bytesRead));
       const end = offset + bytesRead - 1;
-      const contentRange =
-        totalBytes === 0 ? "bytes */0" : `bytes ${offset}-${end}/${totalBytes}`;
+      const contentRange = totalBytes === 0 ? "bytes */0" : `bytes ${offset}-${end}/${totalBytes}`;
 
       process.stderr.write(
-        `Uploading gs://${opts.bucket}/${opts.object}: ${offset + bytesRead}/${totalBytes} bytes\n`
+        `Uploading gs://${opts.bucket}/${opts.object}: ${offset + bytesRead}/${totalBytes} bytes\n`,
       );
 
       const putRes = await fetchWithRetry(sessionUri, {
@@ -207,7 +216,11 @@ async function walkLocalFiles(dir: string): Promise<string[]> {
   return files;
 }
 
-async function runPool<T, R>(items: T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+async function runPool<T, R>(
+  items: T[],
+  concurrency: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let idx = 0;
   async function worker() {
@@ -223,7 +236,7 @@ async function runPool<T, R>(items: T[], concurrency: number, fn: (item: T) => P
 export async function gcsCp(
   src: string,
   dst: string,
-  opts: GcsCommonOpts & { recursive?: boolean; resumable?: boolean; concurrency?: number } = {}
+  opts: GcsCommonOpts & { recursive?: boolean; resumable?: boolean; concurrency?: number } = {},
 ) {
   const srcIsGs = isGsUri(src);
   const dstIsGs = isGsUri(dst);
@@ -233,7 +246,8 @@ export async function gcsCp(
   if (srcIsGs && dstIsGs) {
     const s = parseGsUri(src);
     const d = parseGsUri(dst);
-    const destObj = !d.object || d.object.endsWith("/") ? `${d.object}${basename(s.object)}` : d.object;
+    const destObj =
+      !d.object || d.object.endsWith("/") ? `${d.object}${basename(s.object)}` : d.object;
     return executeApiCall({
       service: "storage",
       segments: ["objects", "copy"],

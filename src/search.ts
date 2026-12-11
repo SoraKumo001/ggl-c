@@ -73,7 +73,7 @@ export async function indexServices(services: string[]) {
   const db = await openDb();
   const del = db.prepare("DELETE FROM commands_fts WHERE service = ?");
   const ins = db.prepare(
-    "INSERT INTO commands_fts (service, command, method_id, http_method, description, params) VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT INTO commands_fts (service, command, method_id, http_method, description, params) VALUES (?, ?, ?, ?, ?, ?)",
   );
 
   const summary: Array<{ service: string; count: number; error?: string }> = [];
@@ -118,7 +118,7 @@ function toFtsQuery(raw: string): string {
 
 export async function searchCommands(
   query: string,
-  opts: { service?: string; limit?: number } = {}
+  opts: { service?: string; limit?: number } = {},
 ) {
   const db = await openDb();
   const row = db.prepare("SELECT COUNT(*) as c FROM commands_fts").get() as { c: number };

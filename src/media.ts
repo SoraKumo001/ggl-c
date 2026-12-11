@@ -24,7 +24,7 @@ export async function buildUploadRequest(
   method: DiscoveryMethod,
   flags: Record<string, string>,
   uploadPath: string,
-  metadataBody?: unknown
+  metadataBody?: unknown,
 ) {
   const simplePath = method.mediaUpload?.protocols?.simple?.path;
   if (!simplePath) {
@@ -35,7 +35,9 @@ export async function buildUploadRequest(
   const expanded = simplePath.replace(/\{(\+?)([^}]+)\}/g, (_, plus: string, key: string) => {
     const val = flags[key];
     if (!val) throw new Error(`Missing required path parameter: --${key}`);
-    return plus === "+" ? val.split("/").map(encodeURIComponent).join("/") : encodeURIComponent(val);
+    return plus === "+"
+      ? val.split("/").map(encodeURIComponent).join("/")
+      : encodeURIComponent(val);
   });
 
   const url = new URL(expanded, root);
@@ -54,7 +56,7 @@ export async function buildUploadRequest(
     const head = Buffer.from(
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadataBody)}\r\n` +
         `--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`,
-      "utf8"
+      "utf8",
     );
     const tail = Buffer.from(`\r\n--${boundary}--\r\n`, "utf8");
     return {

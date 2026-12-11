@@ -17,8 +17,14 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Keywords or intent (e.g. 'list cloud run services')" },
-        service: { type: "string", description: "Optional service filter (e.g. 'run', 'compute', 'storage')" },
+        query: {
+          type: "string",
+          description: "Keywords or intent (e.g. 'list cloud run services')",
+        },
+        service: {
+          type: "string",
+          description: "Optional service filter (e.g. 'run', 'compute', 'storage')",
+        },
         limit: { type: "number", description: "Max results (default 10)" },
       },
       required: ["query"],
@@ -26,11 +32,15 @@ const TOOLS = [
   },
   {
     name: "gxc_schema",
-    description: "Inspect required parameters and compact request body schema for a Google Cloud API method.",
+    description:
+      "Inspect required parameters and compact request body schema for a Google Cloud API method.",
     inputSchema: {
       type: "object",
       properties: {
-        methodPath: { type: "string", description: "Dot or space path, e.g. 'run.projects.locations.services.create'" },
+        methodPath: {
+          type: "string",
+          description: "Dot or space path, e.g. 'run.projects.locations.services.create'",
+        },
         depth: { type: "number", description: "Max schema expansion depth (default 3)" },
       },
       required: ["methodPath"],
@@ -38,13 +48,22 @@ const TOOLS = [
   },
   {
     name: "gxc_call",
-    description: "Execute a Google Cloud REST API method via gxc. Use dryRun=true to preview mutations first.",
+    description:
+      "Execute a Google Cloud REST API method via gxc. Use dryRun=true to preview mutations first.",
     inputSchema: {
       type: "object",
       properties: {
         service: { type: "string", description: "Service name (e.g. 'run', 'storage')" },
-        segments: { type: "array", items: { type: "string" }, description: "Resource/method path segments" },
-        params: { type: "object", additionalProperties: { type: "string" }, description: "Path/query flags" },
+        segments: {
+          type: "array",
+          items: { type: "string" },
+          description: "Resource/method path segments",
+        },
+        params: {
+          type: "object",
+          additionalProperties: { type: "string" },
+          description: "Path/query flags",
+        },
         body: { type: "object", description: "Optional JSON request body" },
         dryRun: { type: "boolean", description: "Preview HTTP request without executing" },
         wait: { type: "boolean", description: "Wait for Long-Running Operation completion" },
@@ -55,7 +74,8 @@ const TOOLS = [
   },
   {
     name: "gxc_raw",
-    description: "Execute any Google REST API URL directly when a service is not in Google Discovery.",
+    description:
+      "Execute any Google REST API URL directly when a service is not in Google Discovery.",
     inputSchema: {
       type: "object",
       properties: {
@@ -72,7 +92,7 @@ const TOOLS = [
 ];
 
 function send(msg: Record<string, unknown>) {
-  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...msg })}\n`);
 }
 
 export interface McpServerOptions {
@@ -114,7 +134,9 @@ async function handleRequest(req: RpcRequest, opts: McpServerOptions) {
           limit: args.limit ? Number(args.limit) : 10,
         });
       } else if (name === "gxc_schema") {
-        const segs = String(args.methodPath).trim().split(/[\s.]+/);
+        const segs = String(args.methodPath)
+          .trim()
+          .split(/[\s.]+/);
         output = await inspectMethodSchema(segs, args.depth ? Number(args.depth) : 3);
       } else if (name === "gxc_call") {
         output = await executeApiCall({

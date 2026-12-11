@@ -48,11 +48,14 @@ export const SCOPE_BUNDLES: Record<string, string[]> = {
 export function resolveScopes(opts: { bundle?: string; scopes?: string[] }): string[] {
   const result = new Set<string>();
   if (opts.bundle) {
-    for (const rawName of opts.bundle.split(",").map((s) => s.trim()).filter(Boolean)) {
+    for (const rawName of opts.bundle
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)) {
       const list = SCOPE_BUNDLES[rawName];
       if (!list) {
         throw new Error(
-          `Unknown scope bundle "${rawName}". Available: ${Object.keys(SCOPE_BUNDLES).join(", ")}`
+          `Unknown scope bundle "${rawName}". Available: ${Object.keys(SCOPE_BUNDLES).join(", ")}`,
         );
       }
       for (const s of list) result.add(s);
@@ -121,7 +124,9 @@ async function readJsonIfExists<T>(path: string): Promise<T | null> {
   }
 }
 
-async function readProfileCreds(profile: string): Promise<{ creds: StoredCredentials; file: string } | null> {
+async function readProfileCreds(
+  profile: string,
+): Promise<{ creds: StoredCredentials; file: string } | null> {
   const file = getProfilePath(profile);
   const creds = await readJsonIfExists<StoredCredentials>(file);
   if (creds) return { creds, file };
@@ -158,10 +163,12 @@ export async function useProfile(profile: string) {
   const clean = sanitizeProfile(profile);
   const found = await readProfileCreds(clean);
   if (!found) {
-    throw new Error(`Profile "${clean}" does not exist. Authenticate first with --profile ${clean}.`);
+    throw new Error(
+      `Profile "${clean}" does not exist. Authenticate first with --profile ${clean}.`,
+    );
   }
   await mkdir(CONFIG_DIR, { recursive: true });
-  await writeFile(ACTIVE_PROFILE_FILE, clean + "\n", "utf8");
+  await writeFile(ACTIVE_PROFILE_FILE, `${clean}\n`, "utf8");
   return { activeProfile: clean, type: found.creds.type };
 }
 
@@ -195,7 +202,11 @@ export async function listProfiles() {
   return { activeProfile: active, profiles: items };
 }
 
-export async function registerServiceAccount(keyPath: string, scopes?: string[], profileName?: string) {
+export async function registerServiceAccount(
+  keyPath: string,
+  scopes?: string[],
+  profileName?: string,
+) {
   const profile = await getActiveProfileName(profileName);
   const absPath = resolve(keyPath);
   const raw = JSON.parse(await readFile(absPath, "utf8")) as Record<string, unknown>;
@@ -236,7 +247,7 @@ export async function loginWithOAuth(opts: {
 
   if (!client) {
     throw new Error(
-      "OAuth client is not configured. Run `gxc open oauth-personal` to download a Desktop OAuth JSON, then run `gxc auth login --client-secret <path>`."
+      "OAuth client is not configured. Run `gxc open oauth-personal` to download a Desktop OAuth JSON, then run `gxc auth login --client-secret <path>`.",
     );
   }
 
@@ -311,7 +322,7 @@ export async function loginWithOAuth(opts: {
       });
 
       server.on("error", rejectAuth);
-    }
+    },
   );
 
   const tokenRes = await fetch(TOKEN_URL, {
@@ -425,7 +436,9 @@ export async function getAccessToken(profileName?: string): Promise<string> {
       return creds.accessToken;
     }
     if (!creds.refreshToken) {
-      throw new Error(`OAuth token expired for profile "${profile}". Run \`gxc auth login --profile ${profile}\`.`);
+      throw new Error(
+        `OAuth token expired for profile "${profile}". Run \`gxc auth login --profile ${profile}\`.`,
+      );
     }
     const res = await fetch(TOKEN_URL, {
       method: "POST",
@@ -439,7 +452,9 @@ export async function getAccessToken(profileName?: string): Promise<string> {
     });
     const json = (await res.json()) as Record<string, unknown>;
     if (!res.ok || !json.access_token) {
-      throw new Error(`Failed to refresh OAuth token: ${JSON.stringify(json)}. Run \`gxc auth login\`.`);
+      throw new Error(
+        `Failed to refresh OAuth token: ${JSON.stringify(json)}. Run \`gxc auth login\`.`,
+      );
     }
     creds.accessToken = String(json.access_token);
     creds.expiresAt = Date.now() + Number(json.expires_in ?? 3600) * 1000;
@@ -458,7 +473,7 @@ export async function getAccessToken(profileName?: string): Promise<string> {
   const token = await adcAuth.getAccessToken();
   if (!token) {
     throw new Error(
-      "Not authenticated. Run `gxc auth login --client-secret <file>` or `gxc auth service-account <key.json>`."
+      "Not authenticated. Run `gxc auth login --client-secret <file>` or `gxc auth service-account <key.json>`.",
     );
   }
   return token;

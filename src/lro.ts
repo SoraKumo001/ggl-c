@@ -14,7 +14,11 @@ export function isPendingOperation(data: unknown): data is OperationObj {
   return false;
 }
 
-function getPollUrl(doc: DiscoveryDoc | undefined, op: OperationObj, fallbackOrigin?: string): string {
+function getPollUrl(
+  doc: DiscoveryDoc | undefined,
+  op: OperationObj,
+  fallbackOrigin?: string,
+): string {
   if (typeof op.selfLink === "string") return op.selfLink;
   const name = String(op.name).replace(/^\//, "");
   if (doc) {
@@ -32,7 +36,7 @@ export async function waitForOperation(
   initialOp: OperationObj,
   token: string,
   timeoutSec = 300,
-  fallbackOrigin?: string
+  fallbackOrigin?: string,
 ): Promise<OperationObj> {
   const pollUrl = getPollUrl(doc, initialOp, fallbackOrigin);
   const start = Date.now();

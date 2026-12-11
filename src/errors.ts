@@ -4,11 +4,14 @@ export function formatApiError(status: number, body: unknown) {
   let hint: string | undefined;
 
   if (status === 401) {
-    hint = "Run `gxc auth login` (or `gxc auth service-account <key.json>`) to refresh credentials.";
+    hint =
+      "Run `gxc auth login` (or `gxc auth service-account <key.json>`) to refresh credentials.";
   } else if (status === 403) {
     const serviceDisabled = details.find(
       (d): d is { reason?: string; metadata?: Record<string, string> } =>
-        typeof d === "object" && d !== null && (d as { reason?: string }).reason === "SERVICE_DISABLED"
+        typeof d === "object" &&
+        d !== null &&
+        (d as { reason?: string }).reason === "SERVICE_DISABLED",
     );
     if (serviceDisabled?.metadata?.service && serviceDisabled.metadata.consumer) {
       const api = serviceDisabled.metadata.service;

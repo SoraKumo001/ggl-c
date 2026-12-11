@@ -18,7 +18,7 @@ function parseRetryAfterMs(header: string | null): number | null {
 export async function fetchWithRetry(
   url: string,
   init: RequestInit = {},
-  opts: RetryOptions = {}
+  opts: RetryOptions = {},
 ): Promise<Response> {
   const maxRetries = opts.maxRetries ?? 3;
   const baseDelayMs = opts.baseDelayMs ?? 500;
@@ -41,7 +41,7 @@ export async function fetchWithRetry(
       const retryAfter = parseRetryAfterMs(res.headers.get("retry-after"));
       const delayMs = retryAfter ?? Math.min(baseDelayMs * 2 ** attempt, 10_000);
       process.stderr.write(
-        `HTTP ${res.status} on ${method} ${url} — retrying in ${Math.round(delayMs)}ms (${attempt + 1}/${maxRetries})...\n`
+        `HTTP ${res.status} on ${method} ${url} — retrying in ${Math.round(delayMs)}ms (${attempt + 1}/${maxRetries})...\n`,
       );
       await new Promise((r) => setTimeout(r, delayMs));
     } catch (err) {
@@ -51,7 +51,7 @@ export async function fetchWithRetry(
       }
       const delayMs = Math.min(baseDelayMs * 2 ** attempt, 10_000);
       process.stderr.write(
-        `Network error on ${method} ${url} — retrying in ${Math.round(delayMs)}ms (${attempt + 1}/${maxRetries})...\n`
+        `Network error on ${method} ${url} — retrying in ${Math.round(delayMs)}ms (${attempt + 1}/${maxRetries})...\n`,
       );
       await new Promise((r) => setTimeout(r, delayMs));
     }

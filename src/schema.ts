@@ -5,7 +5,7 @@ function expandSchema(
   refName: string,
   depth = 0,
   maxDepth = 3,
-  seen = new Set<string>()
+  seen = new Set<string>(),
 ): unknown {
   if (depth >= maxDepth || seen.has(refName)) {
     return { $ref: refName };
@@ -34,7 +34,7 @@ function expandSchema(
           (prop.items as Record<string, unknown>).$ref as string,
           depth + 1,
           maxDepth,
-          nextSeen
+          nextSeen,
         ),
       ];
     } else {

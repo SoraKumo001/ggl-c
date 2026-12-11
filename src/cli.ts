@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   getAuthStatus,
   listProfiles,
@@ -13,9 +14,11 @@ import {
   setupOAuthClient,
   useProfile,
 } from "./auth.js";
+import { bigQueryQuery } from "./bigquery.js";
 import { listServices } from "./discovery.js";
 import { executeApiCall, executeRawCall } from "./executor.js";
 import { fcmSend, firestoreGet, firestoreSet } from "./firebase.js";
+import { formatOutput, type OutputFormat } from "./format.js";
 import { gcsCat, gcsCp, gcsLs, gcsRm } from "./gcs.js";
 import { runMcpServer } from "./mcp.js";
 import { openConsolePage } from "./open.js";
@@ -27,6 +30,7 @@ import {
   indexServices,
   searchCommands,
 } from "./search.js";
+import { secretGet, secretSet } from "./secret.js";
 import { exportDriveFile, sendGmailMessage, uploadDriveFile } from "./workspace.js";
 
 function parseArgs(argv: string[]) {
@@ -57,10 +61,13 @@ function parseArgs(argv: string[]) {
   return { positional, flags, boolFlags };
 }
 
+let activeFormat: OutputFormat = "json";
+
 function writeJson(data: unknown, opts: { pretty?: boolean; maxBytes?: number } = {}) {
   const pretty = opts.pretty ?? Boolean(process.stdout.isTTY);
-  const serialized = JSON.stringify(data, null, pretty ? 2 : 0);
-  const maxBytes = opts.maxBytes ?? (process.env.GXC_MAX_BYTES ? Number(process.env.GXC_MAX_BYTES) : undefined);
+  const serialized = formatOutput(data, activeFormat, pretty);
+  const maxBytes =
+    opts.maxBytes ?? (process.env.GXC_MAX_BYTES ? Number(process.env.GXC_MAX_BYTES) : undefined);
 
   if (maxBytes && maxBytes > 0 && Buffer.byteLength(serialized, "utf8") > maxBytes) {
     const wrapped = {
@@ -70,11 +77,11 @@ function writeJson(data: unknown, opts: { pretty?: boolean; maxBytes?: number } 
       hint: "Use --fields or a more specific query to narrow the response.",
       preview: serialized.slice(0, Math.max(200, maxBytes - 200)),
     };
-    process.stdout.write(JSON.stringify(wrapped, null, pretty ? 2 : 0) + "\n");
+    process.stdout.write(`${JSON.stringify(wrapped, null, pretty ? 2 : 0)}\n`);
     return;
   }
 
-  process.stdout.write(serialized + "\n");
+  process.stdout.write(`${serialized}\n`);
 }
 
 async function loadBody(bodyFlag?: string): Promise<unknown> {
@@ -121,19 +128,50 @@ export default defineConfig({
   return { created: target, project, location, zone };
 }
 
+async function getPackageVersion(): Promise<string> {
+  const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+  const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as { version?: string };
+  return pkg.version ?? "0.0.0";
+}
+
+async function installSkill(targetDir: string) {
+  const srcSkill = join(dirname(fileURLToPath(import.meta.url)), "..", "skills", "SKILL.md");
+  const destDir = join(resolve(targetDir), "gxc");
+  const destFile = join(destDir, "SKILL.md");
+  await mkdir(destDir, { recursive: true });
+  await copyFile(srcSkill, destFile);
+  return { installed: destFile };
+}
+
 async function main() {
   const { positional, flags, boolFlags } = parseArgs(process.argv.slice(2));
   const [cmd, ...rest] = positional;
   const maxBytes = flags["max-bytes"] ? Number(flags["max-bytes"]) : undefined;
 
+  if (flags.format) {
+    if (flags.format !== "json" && flags.format !== "table" && flags.format !== "csv") {
+      throw new Error(`Invalid --format "${flags.format}". Use: json, table, csv`);
+    }
+    activeFormat = flags.format;
+  }
+
+  if (boolFlags.has("version") || cmd === "version") {
+    writeJson({ name: "gxc", version: await getPackageVersion() });
+    return;
+  }
+
   if (!cmd || boolFlags.has("help")) {
     process.stderr.write(
-      [
+      `${[
         "Usage:",
+        "  gxc --version",
         "  gxc init [--project id] [--location loc] [--zone zone] [--force]",
+        "  gxc skills install --dir <path>",
         "  gxc auth <setup|login|service-account|use|list|bundles|status|logout> [--profile name] [--bundle name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
         "  gxc cli search <query> [--service <name>] [--limit 10]",
         "  gxc cli index [service...] [--workspace] [--firebase] [--all-defaults]",
+        "  gxc secret <get|set> <name> [--version latest] [--value text] [--project id] [--dry-run]",
+        "  gxc bq query <sql> [--project id] [--location loc] [--max-results N] [--dry-run]",
         "  gxc ws gmail send --to <email> --subject <text> --body <text> [--cc ...] [--bcc ...] [--dry-run]",
         "  gxc ws drive export --file-id <id> --mime-type <pdf|md|docx|xlsx|csv|...> --out <file> [--dry-run]",
         "  gxc ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
@@ -146,10 +184,78 @@ async function main() {
         "  gxc open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|firebase|dashboard] [--project id] [--api name] [--print]",
         "  gxc raw <METHOD> <URL> [--body '{...}'|@file|-] [--fields '...'] [--quota-project id] [--wait] [--dry-run]",
         "  gxc mcp [--read-only] [--profile name]",
-        "  gxc <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--quota-project id] [--max-bytes N] [--dry-run]",
-      ].join("\n") + "\n"
+        "  gxc <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--format json|table|csv] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--quota-project id] [--max-bytes N] [--dry-run]",
+      ].join("\n")}\n`,
     );
     process.exit(cmd ? 0 : 1);
+  }
+
+  if (cmd === "skills") {
+    if (rest[0] === "install") {
+      const dir = flags.dir ?? rest[1];
+      if (!dir) throw new Error("Usage: gxc skills install --dir <skills-folder>");
+      writeJson(await installSkill(dir));
+      return;
+    }
+    throw new Error(`Unknown skills subcommand: "${rest[0] ?? ""}". Use: install`);
+  }
+
+  if (cmd === "secret") {
+    const [action, name] = rest;
+    const dryRun = boolFlags.has("dry-run");
+    if (action === "get") {
+      if (!name) throw new Error("Usage: gxc secret get <name> [--version latest] [--project id]");
+      writeJson(
+        await secretGet({
+          name,
+          version: flags.version,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          dryRun,
+        }),
+      );
+      return;
+    }
+    if (action === "set") {
+      if (!name || flags.value === undefined) {
+        throw new Error("Usage: gxc secret set <name> --value <text> [--project id]");
+      }
+      writeJson(
+        await secretSet({
+          name,
+          value: flags.value,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          dryRun,
+        }),
+      );
+      return;
+    }
+    throw new Error(`Unknown secret command: "${action ?? ""}". Use: get, set`);
+  }
+
+  if (cmd === "bq") {
+    const [action, ...sqlParts] = rest;
+    if (action === "query") {
+      const sql = sqlParts.join(" ") || flags.sql;
+      if (!sql) throw new Error("Usage: gxc bq query <sql> [--project id] [--location loc]");
+      writeJson(
+        await bigQueryQuery({
+          sql,
+          project: flags.project,
+          location: flags.location,
+          maxResults: flags["max-results"] ? Number(flags["max-results"]) : undefined,
+          env: flags.env,
+          profile: flags.profile,
+          dryRun: boolFlags.has("dry-run"),
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    throw new Error(`Unknown bq command: "${action ?? ""}". Use: query`);
   }
 
   if (cmd === "init") {
@@ -178,10 +284,15 @@ async function main() {
   if (cmd === "auth") {
     const [sub, arg] = rest;
     const rawScopes = flags.scopes
-      ? flags.scopes.split(",").map((s) => s.trim()).filter(Boolean)
+      ? flags.scopes
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
       : undefined;
     const scopes =
-      flags.bundle || rawScopes ? resolveScopes({ bundle: flags.bundle, scopes: rawScopes }) : undefined;
+      flags.bundle || rawScopes
+        ? resolveScopes({ bundle: flags.bundle, scopes: rawScopes })
+        : undefined;
 
     if (sub === "bundles") {
       writeJson(SCOPE_BUNDLES);
@@ -200,12 +311,15 @@ async function main() {
           scopes,
           noBrowser: boolFlags.has("no-browser"),
           profile: flags.profile,
-        })
+        }),
       );
       return;
     }
     if (sub === "service-account") {
-      if (!arg) throw new Error("Usage: gxc auth service-account <key.json> [--profile name] [--bundle ...] [--scopes ...]");
+      if (!arg)
+        throw new Error(
+          "Usage: gxc auth service-account <key.json> [--profile name] [--bundle ...] [--scopes ...]",
+        );
       writeJson(await registerServiceAccount(arg, scopes, flags.profile));
       return;
     }
@@ -227,7 +341,7 @@ async function main() {
       return;
     }
     throw new Error(
-      `Unknown auth subcommand: "${sub ?? ""}". Use: setup, login, service-account, use, list, bundles, status, logout`
+      `Unknown auth subcommand: "${sub ?? ""}". Use: setup, login, service-account, use, list, bundles, status, logout`,
     );
   }
 
@@ -249,7 +363,7 @@ async function main() {
           from: flags.from,
           profile: flags.profile,
           dryRun,
-        })
+        }),
       );
       return;
     }
@@ -258,7 +372,9 @@ async function main() {
       const mimeType = flags["mime-type"] ?? flags.mimeType;
       const outPath = flags.out ?? flags.download;
       if (!fileId || !mimeType || !outPath) {
-        throw new Error("Usage: gxc ws drive export --file-id <id> --mime-type <pdf|md|...> --out <file>");
+        throw new Error(
+          "Usage: gxc ws drive export --file-id <id> --mime-type <pdf|md|...> --out <file>",
+        );
       }
       writeJson(
         await exportDriveFile({
@@ -267,7 +383,7 @@ async function main() {
           outPath,
           profile: flags.profile,
           dryRun,
-        })
+        }),
       );
       return;
     }
@@ -283,11 +399,13 @@ async function main() {
           folderId: flags.folder,
           profile: flags.profile,
           dryRun,
-        })
+        }),
       );
       return;
     }
-    throw new Error(`Unknown ws command: "${rest.join(" ")}". Use: gmail send, drive export, drive upload`);
+    throw new Error(
+      `Unknown ws command: "${rest.join(" ")}". Use: gmail send, drive export, drive upload`,
+    );
   }
 
   if (cmd === "fb") {
@@ -295,7 +413,8 @@ async function main() {
     const dryRun = boolFlags.has("dry-run");
 
     if (service === "firestore" && action === "get") {
-      if (!flags.doc) throw new Error("Usage: gxc fb firestore get --doc <collection/id> [--project id]");
+      if (!flags.doc)
+        throw new Error("Usage: gxc fb firestore get --doc <collection/id> [--project id]");
       writeJson(
         await firestoreGet({
           docPath: flags.doc,
@@ -305,13 +424,15 @@ async function main() {
           profile: flags.profile,
           dryRun,
         }),
-        { maxBytes }
+        { maxBytes },
       );
       return;
     }
     if (service === "firestore" && action === "set") {
       if (!flags.doc || !flags.body) {
-        throw new Error("Usage: gxc fb firestore set --doc <collection/id> --body '{...}' [--project id]");
+        throw new Error(
+          "Usage: gxc fb firestore set --doc <collection/id> --body '{...}' [--project id]",
+        );
       }
       const data = (await loadBody(flags.body)) as Record<string, unknown>;
       writeJson(
@@ -323,13 +444,15 @@ async function main() {
           env: flags.env,
           profile: flags.profile,
           dryRun,
-        })
+        }),
       );
       return;
     }
     if (service === "fcm" && action === "send") {
       if ((!flags.token && !flags.topic) || !flags.title || flags.body === undefined) {
-        throw new Error("Usage: gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text>");
+        throw new Error(
+          "Usage: gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text>",
+        );
       }
       writeJson(
         await fcmSend({
@@ -342,11 +465,13 @@ async function main() {
           env: flags.env,
           profile: flags.profile,
           dryRun,
-        })
+        }),
       );
       return;
     }
-    throw new Error(`Unknown fb command: "${rest.join(" ")}". Use: firestore get, firestore set, fcm send`);
+    throw new Error(
+      `Unknown fb command: "${rest.join(" ")}". Use: firestore get, firestore set, fcm send`,
+    );
   }
 
   if (cmd === "gcs") {
@@ -388,7 +513,7 @@ async function main() {
           resumable: boolFlags.has("resumable"),
           concurrency: flags.concurrency ? Number(flags.concurrency) : undefined,
         }),
-        { maxBytes }
+        { maxBytes },
       );
       return;
     }
@@ -452,7 +577,7 @@ async function main() {
         preferred: Boolean(preferred),
         title,
       })),
-      { maxBytes }
+      { maxBytes },
     );
     return;
   }
@@ -519,7 +644,7 @@ async function main() {
       quotaProject: flags["quota-project"],
       noQuotaProject,
     });
-    process.stdout.write(JSON.stringify(parsed) + "\n");
+    process.stdout.write(`${JSON.stringify(parsed)}\n`);
     const next = (parsed as { nextPageToken?: unknown }).nextPageToken;
     pageToken = typeof next === "string" ? next : undefined;
     if (pageToken) process.stderr.write("Fetching next page...\n");
@@ -530,9 +655,9 @@ main().catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
   try {
     JSON.parse(message);
-    process.stderr.write(message + "\n");
+    process.stderr.write(`${message}\n`);
   } catch {
-    process.stderr.write(JSON.stringify({ error: message }) + "\n");
+    process.stderr.write(`${JSON.stringify({ error: message })}\n`);
   }
   process.exit(1);
 });

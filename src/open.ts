@@ -12,10 +12,11 @@ const TARGETS: Record<string, (project?: string, api?: string) => string> = {
       api
         ? `https://console.cloud.google.com/apis/library/${encodeURIComponent(api)}`
         : "https://console.cloud.google.com/apis/library",
-      p
+      p,
     ),
   iam: (p) => withProject("https://console.cloud.google.com/iam-admin/iam", p),
-  serviceaccounts: (p) => withProject("https://console.cloud.google.com/iam-admin/serviceaccounts", p),
+  serviceaccounts: (p) =>
+    withProject("https://console.cloud.google.com/iam-admin/serviceaccounts", p),
   billing: (p) => withProject("https://console.cloud.google.com/billing", p),
   firebase: (p) =>
     p
@@ -47,7 +48,7 @@ export function launchBrowser(url: string): void {
 
 export async function openConsolePage(
   target = "dashboard",
-  opts: { project?: string; api?: string; env?: string; printOnly?: boolean } = {}
+  opts: { project?: string; api?: string; env?: string; printOnly?: boolean } = {},
 ) {
   const builder = TARGETS[target];
   if (!builder) {

@@ -56,7 +56,7 @@ export async function loadConfig(envName?: string): Promise<GxcEnvConfig> {
 export function applyDefaultParams(
   method: DiscoveryMethod,
   flags: Record<string, string>,
-  config: GxcEnvConfig
+  config: GxcEnvConfig,
 ): Record<string, string> {
   const merged = { ...flags };
   const params = method.parameters ?? {};

@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { resolveScopes } from "../dist/auth.js";
+import { flattenBigQueryRows } from "../dist/bigquery.js";
 import { applyDefaultParams } from "../dist/config.js";
 import { buildRequestUrl, parseServiceSpec } from "../dist/discovery.js";
 import { formatApiError } from "../dist/errors.js";
 import { executeRawCall } from "../dist/executor.js";
-import { fetchWithRetry } from "../dist/http.js";
 import { fromFirestoreFields, toFirestoreFields } from "../dist/firebase.js";
+import { formatOutput } from "../dist/format.js";
 import { gcsCp, parseGsUri } from "../dist/gcs.js";
+import { fetchWithRetry } from "../dist/http.js";
 import { isPendingOperation } from "../dist/lro.js";
 import { openConsolePage } from "../dist/open.js";
+import { decodeSecretPayload, encodeSecretPayload } from "../dist/secret.js";
 import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
 
 describe("discovery helpers", () => {
@@ -41,7 +44,7 @@ describe("discovery helpers", () => {
     });
     assert.equal(
       url,
-      "https://run.googleapis.com/v2/projects/demo/locations/asia-northeast1/services?pageSize=5&fields=services%28name%29"
+      "https://run.googleapis.com/v2/projects/demo/locations/asia-northeast1/services?pageSize=5&fields=services%28name%29",
     );
   });
 });
@@ -71,7 +74,10 @@ describe("error formatting", () => {
         ],
       },
     });
-    assert.match(out.hint ?? "", /gxc serviceusage services enable --name projects\/my-proj\/services\/searchconsole\.googleapis\.com --wait/);
+    assert.match(
+      out.hint ?? "",
+      /gxc serviceusage services enable --name projects\/my-proj\/services\/searchconsole\.googleapis\.com --wait/,
+    );
   });
 
   it("adds login hint for 401", () => {
@@ -82,18 +88,34 @@ describe("error formatting", () => {
 
 describe("LRO detection", () => {
   it("detects pending AIP-151 and Compute operations", () => {
-    assert.equal(isPendingOperation({ name: "projects/p/locations/l/operations/123", done: false }), true);
-    assert.equal(isPendingOperation({ name: "projects/p/locations/l/operations/123", done: true }), false);
-    assert.equal(isPendingOperation({ kind: "compute#operation", selfLink: "https://x", status: "RUNNING" }), true);
-    assert.equal(isPendingOperation({ kind: "compute#operation", selfLink: "https://x", status: "DONE" }), false);
+    assert.equal(
+      isPendingOperation({ name: "projects/p/locations/l/operations/123", done: false }),
+      true,
+    );
+    assert.equal(
+      isPendingOperation({ name: "projects/p/locations/l/operations/123", done: true }),
+      false,
+    );
+    assert.equal(
+      isPendingOperation({ kind: "compute#operation", selfLink: "https://x", status: "RUNNING" }),
+      true,
+    );
+    assert.equal(
+      isPendingOperation({ kind: "compute#operation", selfLink: "https://x", status: "DONE" }),
+      false,
+    );
   });
 });
 
 describe("read-only & quota project in raw executor", () => {
   it("blocks mutating requests in readOnly mode", async () => {
     await assert.rejects(
-      executeRawCall({ httpMethod: "POST", url: "https://example.googleapis.com/v1/items", readOnly: true }),
-      /Blocked by --read-only mode/
+      executeRawCall({
+        httpMethod: "POST",
+        url: "https://example.googleapis.com/v1/items",
+        readOnly: true,
+      }),
+      /Blocked by --read-only mode/,
     );
   });
 
@@ -120,7 +142,11 @@ describe("fetchWithRetry", () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     };
     try {
-      const res = await fetchWithRetry("https://example.googleapis.com/test", { method: "GET" }, { baseDelayMs: 1 });
+      const res = await fetchWithRetry(
+        "https://example.googleapis.com/test",
+        { method: "GET" },
+        { baseDelayMs: 1 },
+      );
       assert.equal(res.status, 200);
       assert.equal(calls, 2);
     } finally {
@@ -162,7 +188,7 @@ describe("workspace helpers & scope bundles", () => {
     assert.equal(resolveExportMime("md"), "text/markdown");
     assert.equal(
       resolveExportMime("xlsx"),
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     );
   });
 });
@@ -207,5 +233,35 @@ describe("gcs helpers", () => {
     assert.equal(res.dryRun, true);
     assert.equal(res.uploadType, "resumable");
     assert.match(res.url, /uploadType=resumable&name=meta%2Fpackage\.json/);
+  });
+});
+
+describe("secret, bigquery, and format helpers", () => {
+  it("encodes and decodes UTF-8 secret payloads", () => {
+    const b64 = encodeSecretPayload("秘密のキー123");
+    assert.equal(decodeSecretPayload(b64), "秘密のキー123");
+  });
+
+  it("flattens BigQuery rows with typed values", () => {
+    const rows = flattenBigQueryRows({
+      schema: {
+        fields: [
+          { name: "id", type: "INT64" },
+          { name: "name", type: "STRING" },
+          { name: "active", type: "BOOL" },
+        ],
+      },
+      rows: [{ f: [{ v: "42" }, { v: "Alice" }, { v: "true" }] }],
+    });
+    assert.deepEqual(rows, [{ id: 42, name: "Alice", active: true }]);
+  });
+
+  it("formats array of objects as table and csv", () => {
+    const data = [
+      { name: "a", count: 1 },
+      { name: "b,c", count: 2 },
+    ];
+    assert.equal(formatOutput(data, "csv", false), 'name,count\na,1\n"b,c",2');
+    assert.match(formatOutput(data, "table", false), /name\s+count\n-+\s+-+\na\s+1/);
   });
 });

@@ -12,7 +12,8 @@
   "files": [
     "dist",
     "skills",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.0.0"
@@ -20,6 +21,8 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
+    "lint": "biome check src test",
+    "lint:fix": "biome check --write src test",
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "repository": {
@@ -31,6 +34,7 @@
     "google-auth-library": "^9.15.0"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
   }
