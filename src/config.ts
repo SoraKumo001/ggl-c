@@ -5,6 +5,7 @@ import type { DiscoveryMethod } from "./discovery.js";
 
 export interface GxcEnvConfig {
   project?: string;
+  quotaProject?: string;
   location?: string;
   zone?: string;
 }
@@ -39,8 +40,14 @@ export async function loadConfig(envName?: string): Promise<GxcEnvConfig> {
   }
 
   const envOverride = envName ? raw.env?.[envName] : undefined;
+  const project = envOverride?.project ?? raw.project ?? process.env.GOOGLE_CLOUD_PROJECT;
   return {
-    project: envOverride?.project ?? raw.project ?? process.env.GOOGLE_CLOUD_PROJECT,
+    project,
+    quotaProject:
+      envOverride?.quotaProject ??
+      raw.quotaProject ??
+      process.env.GOOGLE_CLOUD_QUOTA_PROJECT ??
+      project,
     location: envOverride?.location ?? raw.location ?? process.env.GOOGLE_CLOUD_LOCATION,
     zone: envOverride?.zone ?? raw.zone ?? process.env.GOOGLE_CLOUD_ZONE,
   };
@@ -67,8 +74,10 @@ export function applyDefaultParams(
     merged.zone = config.zone;
   }
   if ("parent" in params && !merged.parent && config.project) {
+    const expectsLocation =
+      method.path.includes("locations") || (method.id ?? "").includes(".locations.");
     merged.parent =
-      method.path.includes("locations") && config.location
+      expectsLocation && config.location
         ? `projects/${config.project}/locations/${config.location}`
         : `projects/${config.project}`;
   }

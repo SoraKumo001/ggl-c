@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { applyDefaultParams } from "../dist/config.js";
+import { buildRequestUrl, parseServiceSpec } from "../dist/discovery.js";
+import { formatApiError } from "../dist/errors.js";
+import { executeRawCall } from "../dist/executor.js";
+import { fetchWithRetry } from "../dist/http.js";
+import { isPendingOperation } from "../dist/lro.js";
+import { openConsolePage } from "../dist/open.js";
+
+describe("discovery helpers", () => {
+  it("parses service specs with and without version", () => {
+    assert.deepEqual(parseServiceSpec("run"), { name: "run", label: "run" });
+    assert.deepEqual(parseServiceSpec("iam@v1"), { name: "iam", version: "v1", label: "iam@v1" });
+  });
+
+  it("expands RFC 6570 path templates, query params, and fields", () => {
+    const doc = {
+      name: "run",
+      version: "v2",
+      rootUrl: "https://run.googleapis.com/",
+      servicePath: "",
+    };
+    const method = {
+      id: "run.projects.locations.services.list",
+      path: "v2/{+parent}/services",
+      httpMethod: "GET",
+      parameters: {
+        parent: { location: "path", required: true },
+        pageSize: { location: "query" },
+      },
+    };
+    const url = buildRequestUrl(doc, method, {
+      parent: "projects/demo/locations/asia-northeast1",
+      pageSize: "5",
+      fields: "services(name)",
+    });
+    assert.equal(
+      url,
+      "https://run.googleapis.com/v2/projects/demo/locations/asia-northeast1/services?pageSize=5&fields=services%28name%29"
+    );
+  });
+});
+
+describe("config defaults", () => {
+  it("auto-fills parent with project and location when path expects locations", () => {
+    const method = {
+      id: "run.projects.locations.services.list",
+      path: "v2/{+parent}/services",
+      httpMethod: "GET",
+      parameters: { parent: { location: "path", required: true } },
+    };
+    const merged = applyDefaultParams(method, {}, { project: "p1", location: "asia-northeast1" });
+    assert.equal(merged.parent, "projects/p1/locations/asia-northeast1");
+  });
+});
+
+describe("error formatting", () => {
+  it("adds enable-service hint for 403 SERVICE_DISABLED", () => {
+    const out = formatApiError(403, {
+      error: {
+        details: [
+          {
+            reason: "SERVICE_DISABLED",
+            metadata: { service: "searchconsole.googleapis.com", consumer: "projects/my-proj" },
+          },
+        ],
+      },
+    });
+    assert.match(out.hint ?? "", /gxc serviceusage services enable --name projects\/my-proj\/services\/searchconsole\.googleapis\.com --wait/);
+  });
+
+  it("adds login hint for 401", () => {
+    const out = formatApiError(401, { error: { message: "Unauthorized" } });
+    assert.match(out.hint ?? "", /gxc auth login/);
+  });
+});
+
+describe("LRO detection", () => {
+  it("detects pending AIP-151 and Compute operations", () => {
+    assert.equal(isPendingOperation({ name: "projects/p/locations/l/operations/123", done: false }), true);
+    assert.equal(isPendingOperation({ name: "projects/p/locations/l/operations/123", done: true }), false);
+    assert.equal(isPendingOperation({ kind: "compute#operation", selfLink: "https://x", status: "RUNNING" }), true);
+    assert.equal(isPendingOperation({ kind: "compute#operation", selfLink: "https://x", status: "DONE" }), false);
+  });
+});
+
+describe("read-only & quota project in raw executor", () => {
+  it("blocks mutating requests in readOnly mode", async () => {
+    await assert.rejects(
+      executeRawCall({ httpMethod: "POST", url: "https://example.googleapis.com/v1/items", readOnly: true }),
+      /Blocked by --read-only mode/
+    );
+  });
+
+  it("includes X-Goog-User-Project in dryRun headers when quotaProject is set", async () => {
+    const res = await executeRawCall({
+      httpMethod: "GET",
+      url: "https://example.googleapis.com/v1/items",
+      quotaProject: "my-quota-proj",
+      dryRun: true,
+    });
+    assert.equal(res.headers["X-Goog-User-Project"], "my-quota-proj");
+  });
+});
+
+describe("fetchWithRetry", () => {
+  it("retries 429 responses and succeeds on retry", async () => {
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      if (calls === 1) {
+        return new Response("rate limited", { status: 429, headers: { "retry-after": "0" } });
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    };
+    try {
+      const res = await fetchWithRetry("https://example.googleapis.com/test", { method: "GET" }, { baseDelayMs: 1 });
+      assert.equal(res.status, 200);
+      assert.equal(calls, 2);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe("openConsolePage", () => {
+  it("builds oauth URL with project when printOnly is true", async () => {
+    const res = await openConsolePage("oauth", { project: "demo-proj", printOnly: true });
+    assert.equal(res.opened, false);
+    assert.equal(res.url, "https://console.cloud.google.com/auth/overview?project=demo-proj");
+  });
+});

@@ -2,8 +2,11 @@ import { getAccessToken } from "./auth.js";
 import { applyDefaultParams, loadConfig } from "./config.js";
 import { buildRequestUrl, getServiceDoc, resolveMethod } from "./discovery.js";
 import { formatApiError } from "./errors.js";
+import { fetchWithRetry } from "./http.js";
 import { isPendingOperation, waitForOperation } from "./lro.js";
 import { buildUploadRequest, saveMediaResponse } from "./media.js";
+
+const READ_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export interface ExecuteOptions {
   service: string;
@@ -14,13 +17,27 @@ export interface ExecuteOptions {
   wait?: boolean;
   timeoutSec?: number;
   env?: string;
+  profile?: string;
+  quotaProject?: string;
+  noQuotaProject?: boolean;
+  readOnly?: boolean;
 }
 
 export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
   const doc = await getServiceDoc(opts.service);
   const method = resolveMethod(doc, opts.segments);
+
+  if (opts.readOnly && !READ_ONLY_METHODS.has(method.httpMethod.toUpperCase())) {
+    throw new Error(
+      `Blocked by --read-only mode: ${method.httpMethod} ${method.id} is a mutating operation.`
+    );
+  }
+
   const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
   const effectiveFlags = applyDefaultParams(method, opts.flags, config);
+  const quotaProject = opts.noQuotaProject
+    ? undefined
+    : opts.quotaProject ?? effectiveFlags["quota-project"] ?? config.quotaProject;
 
   const uploadPath = effectiveFlags.upload;
   const downloadPath = effectiveFlags.download;
@@ -47,6 +64,11 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
     }
   }
 
+  const extraHeaders: Record<string, string> = {
+    ...(contentType ? { "Content-Type": contentType } : {}),
+    ...(quotaProject ? { "X-Goog-User-Project": quotaProject } : {}),
+  };
+
   if (opts.dryRun) {
     return {
       dryRun: true,
@@ -54,7 +76,7 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
       url,
       headers: {
         Authorization: "Bearer <REDACTED>",
-        ...(contentType ? { "Content-Type": contentType } : {}),
+        ...extraHeaders,
       },
       ...(uploadPath ? { uploadFile: uploadPath } : {}),
       ...(downloadPath ? { downloadFile: downloadPath } : {}),
@@ -62,12 +84,12 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
     };
   }
 
-  const token = await getAccessToken();
-  const res = await fetch(url, {
+  const token = await getAccessToken(opts.profile);
+  const res = await fetchWithRetry(url, {
     method: method.httpMethod,
     headers: {
       Authorization: `Bearer ${token}`,
-      ...(contentType ? { "Content-Type": contentType } : {}),
+      ...extraHeaders,
     },
     ...(payload !== undefined ? { body: payload } : {}),
   });
@@ -103,10 +125,24 @@ export interface RawExecuteOptions {
   dryRun?: boolean;
   wait?: boolean;
   timeoutSec?: number;
+  env?: string;
+  profile?: string;
+  quotaProject?: string;
+  noQuotaProject?: boolean;
+  readOnly?: boolean;
 }
 
 export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> {
   const httpMethod = opts.httpMethod.toUpperCase();
+  if (opts.readOnly && !READ_ONLY_METHODS.has(httpMethod)) {
+    throw new Error(`Blocked by --read-only mode: ${httpMethod} is a mutating operation.`);
+  }
+
+  const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
+  const quotaProject = opts.noQuotaProject
+    ? undefined
+    : opts.quotaProject ?? config.quotaProject;
+
   const parsedUrl = new URL(opts.url);
   if (opts.fields) parsedUrl.searchParams.set("fields", opts.fields);
   const url = parsedUrl.toString();
@@ -115,6 +151,11 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
   const contentType = hasBody ? "application/json" : undefined;
   const payload = hasBody ? JSON.stringify(opts.body) : undefined;
 
+  const extraHeaders: Record<string, string> = {
+    ...(contentType ? { "Content-Type": contentType } : {}),
+    ...(quotaProject ? { "X-Goog-User-Project": quotaProject } : {}),
+  };
+
   if (opts.dryRun) {
     return {
       dryRun: true,
@@ -122,18 +163,18 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
       url,
       headers: {
         Authorization: "Bearer <REDACTED>",
-        ...(contentType ? { "Content-Type": contentType } : {}),
+        ...extraHeaders,
       },
       ...(hasBody ? { body: opts.body } : {}),
     };
   }
 
-  const token = await getAccessToken();
-  const res = await fetch(url, {
+  const token = await getAccessToken(opts.profile);
+  const res = await fetchWithRetry(url, {
     method: httpMethod,
     headers: {
       Authorization: `Bearer ${token}`,
-      ...(contentType ? { "Content-Type": contentType } : {}),
+      ...extraHeaders,
     },
     ...(payload !== undefined ? { body: payload } : {}),
   });

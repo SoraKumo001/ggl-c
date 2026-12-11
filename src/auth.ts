@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -7,9 +7,12 @@ import { GoogleAuth } from "google-auth-library";
 import { launchBrowser } from "./open.js";
 
 const CONFIG_DIR = join(homedir(), ".config", "gxc");
+const PROFILES_DIR = join(CONFIG_DIR, "profiles");
+const ACTIVE_PROFILE_FILE = join(CONFIG_DIR, "active-profile");
 const CLIENT_FILE = join(CONFIG_DIR, "oauth-client.json");
-const CREDS_FILE = join(CONFIG_DIR, "credentials.json");
+const LEGACY_CREDS_FILE = join(CONFIG_DIR, "credentials.json");
 
+const DEFAULT_PROFILE = "default";
 const DEFAULT_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -37,6 +40,29 @@ type StoredCredentials =
       scopes: string[];
     };
 
+function sanitizeProfile(name: string): string {
+  if (!/^[a-zA-Z0-9._-]+$/.test(name)) {
+    throw new Error(`Invalid profile name "${name}". Use alphanumeric, '.', '_', or '-'.`);
+  }
+  return name;
+}
+
+export async function getActiveProfileName(explicit?: string): Promise<string> {
+  if (explicit) return sanitizeProfile(explicit);
+  if (process.env.GXC_PROFILE) return sanitizeProfile(process.env.GXC_PROFILE);
+  try {
+    const saved = (await readFile(ACTIVE_PROFILE_FILE, "utf8")).trim();
+    if (saved) return sanitizeProfile(saved);
+  } catch {
+    // default
+  }
+  return DEFAULT_PROFILE;
+}
+
+function getProfilePath(profile: string): string {
+  return join(PROFILES_DIR, `${sanitizeProfile(profile)}.json`);
+}
+
 async function readJsonIfExists<T>(path: string): Promise<T | null> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as T;
@@ -45,8 +71,19 @@ async function readJsonIfExists<T>(path: string): Promise<T | null> {
   }
 }
 
+async function readProfileCreds(profile: string): Promise<{ creds: StoredCredentials; file: string } | null> {
+  const file = getProfilePath(profile);
+  const creds = await readJsonIfExists<StoredCredentials>(file);
+  if (creds) return { creds, file };
+  if (profile === DEFAULT_PROFILE) {
+    const legacy = await readJsonIfExists<StoredCredentials>(LEGACY_CREDS_FILE);
+    if (legacy) return { creds: legacy, file: LEGACY_CREDS_FILE };
+  }
+  return null;
+}
+
 async function writeSecretJson(path: string, data: unknown): Promise<void> {
-  await mkdir(CONFIG_DIR, { recursive: true });
+  await mkdir(join(path, ".."), { recursive: true });
   await writeFile(path, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
 }
 
@@ -67,7 +104,49 @@ export async function setupOAuthClient(filePath: string) {
   return { saved: CLIENT_FILE, clientId: client.clientId };
 }
 
-export async function registerServiceAccount(keyPath: string, scopes?: string[]) {
+export async function useProfile(profile: string) {
+  const clean = sanitizeProfile(profile);
+  const found = await readProfileCreds(clean);
+  if (!found) {
+    throw new Error(`Profile "${clean}" does not exist. Authenticate first with --profile ${clean}.`);
+  }
+  await mkdir(CONFIG_DIR, { recursive: true });
+  await writeFile(ACTIVE_PROFILE_FILE, clean + "\n", "utf8");
+  return { activeProfile: clean, type: found.creds.type };
+}
+
+export async function listProfiles() {
+  const active = await getActiveProfileName();
+  const names = new Set<string>();
+  try {
+    const files = await readdir(PROFILES_DIR);
+    for (const f of files) {
+      if (f.endsWith(".json")) names.add(f.slice(0, -5));
+    }
+  } catch {
+    // profiles dir not created yet
+  }
+  if (await readJsonIfExists<StoredCredentials>(LEGACY_CREDS_FILE)) {
+    names.add(DEFAULT_PROFILE);
+  }
+
+  const items: Array<Record<string, unknown>> = [];
+  for (const name of [...names].sort()) {
+    const found = await readProfileCreds(name);
+    if (!found) continue;
+    items.push({
+      profile: name,
+      active: name === active,
+      type: found.creds.type,
+      ...(found.creds.type === "service_account" ? { clientEmail: found.creds.clientEmail } : {}),
+      scopes: found.creds.scopes,
+    });
+  }
+  return { activeProfile: active, profiles: items };
+}
+
+export async function registerServiceAccount(keyPath: string, scopes?: string[], profileName?: string) {
+  const profile = await getActiveProfileName(profileName);
   const absPath = resolve(keyPath);
   const raw = JSON.parse(await readFile(absPath, "utf8")) as Record<string, unknown>;
   if (raw.type !== "service_account" || !raw.private_key || !raw.client_email) {
@@ -79,9 +158,10 @@ export async function registerServiceAccount(keyPath: string, scopes?: string[])
     clientEmail: String(raw.client_email),
     scopes: scopes && scopes.length > 0 ? scopes : [DEFAULT_SCOPE],
   };
-  await writeSecretJson(CREDS_FILE, creds);
+  await writeSecretJson(getProfilePath(profile), creds);
   return {
     authenticated: true,
+    profile,
     type: "service_account",
     clientEmail: creds.clientEmail,
     keyFile: absPath,
@@ -93,7 +173,9 @@ export async function loginWithOAuth(opts: {
   clientSecretFile?: string;
   scopes?: string[];
   noBrowser?: boolean;
+  profile?: string;
 }) {
+  const profile = await getActiveProfileName(opts.profile);
   let client: OAuthClientConfig | null = null;
   if (opts.clientSecretFile) {
     client = await parseOAuthClientFile(opts.clientSecretFile);
@@ -209,10 +291,11 @@ export async function loginWithOAuth(opts: {
     expiresAt: Date.now() + expiresIn * 1000,
     scopes,
   };
-  await writeSecretJson(CREDS_FILE, creds);
+  await writeSecretJson(getProfilePath(profile), creds);
 
   return {
     authenticated: true,
+    profile,
     type: "oauth",
     scopes,
     hasRefreshToken: Boolean(creds.refreshToken),
@@ -220,70 +303,78 @@ export async function loginWithOAuth(opts: {
   };
 }
 
-export async function logoutAuth() {
-  const creds = await readJsonIfExists<StoredCredentials>(CREDS_FILE);
-  if (creds?.type === "oauth" && (creds.refreshToken || creds.accessToken)) {
+export async function logoutAuth(profileName?: string) {
+  const profile = await getActiveProfileName(profileName);
+  const found = await readProfileCreds(profile);
+  if (found?.creds.type === "oauth" && (found.creds.refreshToken || found.creds.accessToken)) {
     try {
       await fetch(REVOKE_URL, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: creds.refreshToken || creds.accessToken }),
+        body: new URLSearchParams({ token: found.creds.refreshToken || found.creds.accessToken }),
       });
     } catch {
       // ignore network errors on revoke
     }
   }
-  await rm(CREDS_FILE, { force: true });
-  return { loggedOut: true };
+  await rm(getProfilePath(profile), { force: true });
+  if (profile === DEFAULT_PROFILE) {
+    await rm(LEGACY_CREDS_FILE, { force: true });
+  }
+  return { loggedOut: true, profile };
 }
 
-export async function getAuthStatus() {
+export async function getAuthStatus(profileName?: string) {
   if (process.env.GXC_ACCESS_TOKEN) {
     return { authenticated: true, source: "env:GXC_ACCESS_TOKEN" };
   }
-  const creds = await readJsonIfExists<StoredCredentials>(CREDS_FILE);
-  if (creds?.type === "oauth") {
+  const profile = await getActiveProfileName(profileName);
+  const found = await readProfileCreds(profile);
+  if (found?.creds.type === "oauth") {
     return {
       authenticated: true,
-      source: CREDS_FILE,
+      profile,
+      source: found.file,
       type: "oauth",
-      clientId: creds.clientId,
-      scopes: creds.scopes,
-      expiresAt: new Date(creds.expiresAt).toISOString(),
-      expired: creds.expiresAt <= Date.now(),
+      clientId: found.creds.clientId,
+      scopes: found.creds.scopes,
+      expiresAt: new Date(found.creds.expiresAt).toISOString(),
+      expired: found.creds.expiresAt <= Date.now(),
     };
   }
-  if (creds?.type === "service_account") {
+  if (found?.creds.type === "service_account") {
     return {
       authenticated: true,
-      source: CREDS_FILE,
+      profile,
+      source: found.file,
       type: "service_account",
-      clientEmail: creds.clientEmail,
-      keyFile: creds.keyFile,
-      scopes: creds.scopes,
+      clientEmail: found.creds.clientEmail,
+      keyFile: found.creds.keyFile,
+      scopes: found.creds.scopes,
     };
   }
   return {
     authenticated: false,
+    profile,
     fallback: "Application Default Credentials (ADC)",
     hint: "Run `gxc auth login --client-secret <file>` or `gxc auth service-account <key.json>`.",
   };
 }
 
-export async function getAccessToken(): Promise<string> {
-  // 1. Explicit env token
+export async function getAccessToken(profileName?: string): Promise<string> {
   if (process.env.GXC_ACCESS_TOKEN) {
     return process.env.GXC_ACCESS_TOKEN;
   }
 
-  // 2. Standalone gxc stored credentials (no gcloud required)
-  const creds = await readJsonIfExists<StoredCredentials>(CREDS_FILE);
-  if (creds?.type === "oauth") {
+  const profile = await getActiveProfileName(profileName);
+  const found = await readProfileCreds(profile);
+  if (found?.creds.type === "oauth") {
+    const creds = found.creds;
     if (creds.accessToken && creds.expiresAt - 60_000 > Date.now()) {
       return creds.accessToken;
     }
     if (!creds.refreshToken) {
-      throw new Error("OAuth token expired and no refresh token is stored. Run `gxc auth login`.");
+      throw new Error(`OAuth token expired for profile "${profile}". Run \`gxc auth login --profile ${profile}\`.`);
     }
     const res = await fetch(TOKEN_URL, {
       method: "POST",
@@ -301,18 +392,17 @@ export async function getAccessToken(): Promise<string> {
     }
     creds.accessToken = String(json.access_token);
     creds.expiresAt = Date.now() + Number(json.expires_in ?? 3600) * 1000;
-    await writeSecretJson(CREDS_FILE, creds);
+    await writeSecretJson(found.file, creds);
     return creds.accessToken;
   }
 
-  if (creds?.type === "service_account") {
-    const saAuth = new GoogleAuth({ keyFilename: creds.keyFile, scopes: creds.scopes });
+  if (found?.creds.type === "service_account") {
+    const saAuth = new GoogleAuth({ keyFilename: found.creds.keyFile, scopes: found.creds.scopes });
     const token = await saAuth.getAccessToken();
     if (!token) throw new Error("Failed to obtain token from registered service account key.");
     return token;
   }
 
-  // 3. Fallback to ADC (GOOGLE_APPLICATION_CREDENTIALS / GCE metadata / gcloud ADC)
   const adcAuth = new GoogleAuth({ scopes: [DEFAULT_SCOPE] });
   const token = await adcAuth.getAccessToken();
   if (!token) {

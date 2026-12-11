@@ -75,7 +75,12 @@ function send(msg: Record<string, unknown>) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 }
 
-async function handleRequest(req: RpcRequest) {
+export interface McpServerOptions {
+  readOnly?: boolean;
+  profile?: string;
+}
+
+async function handleRequest(req: RpcRequest, opts: McpServerOptions) {
   if (req.id === undefined) return;
 
   try {
@@ -120,6 +125,8 @@ async function handleRequest(req: RpcRequest) {
           dryRun: Boolean(args.dryRun),
           wait: Boolean(args.wait),
           env: args.env ? String(args.env) : undefined,
+          profile: opts.profile,
+          readOnly: opts.readOnly,
         });
       } else if (name === "gxc_raw") {
         output = await executeRawCall({
@@ -129,6 +136,8 @@ async function handleRequest(req: RpcRequest) {
           body: args.body,
           dryRun: Boolean(args.dryRun),
           wait: Boolean(args.wait),
+          profile: opts.profile,
+          readOnly: opts.readOnly,
         });
       } else {
         throw new Error(`Unknown tool: ${name}`);
@@ -155,12 +164,12 @@ async function handleRequest(req: RpcRequest) {
   }
 }
 
-export async function runMcpServer() {
+export async function runMcpServer(opts: McpServerOptions = {}) {
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of rl) {
     if (!line.trim()) continue;
     try {
-      await handleRequest(JSON.parse(line) as RpcRequest);
+      await handleRequest(JSON.parse(line) as RpcRequest, opts);
     } catch (err) {
       process.stderr.write(`Invalid JSON-RPC message: ${String(err)}\n`);
     }
