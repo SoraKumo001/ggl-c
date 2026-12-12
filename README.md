@@ -67,34 +67,51 @@ Google Cloud issues two different JSON credential files — make sure to use the
 
 ### Option 1: Browser OAuth 2.0 (Desktop Client — Recommended for Local Use)
 
-1. **Create a Desktop OAuth client JSON** in Google Auth Platform:
+1. **Open Google Auth Platform in your browser**:
    ```bash
-   # Opens Google Auth Platform (Personal mode) in your browser
+   # Opens Google Auth Platform (Personal mode)
    ggl-c open oauth-personal
    # Or open OAuth clients directly for a specific project:
    ggl-c open oauth-clients --project my-proj
    ```
-   In the Console:
-   - Configure the consent screen if prompted (in **Testing** mode, add your own Google account under **Audience → Test users**).
-   - Create an OAuth client with Application type **Desktop app** and download the `client_secret_*.apps.googleusercontent.com.json` file.
-2. **Log in with the downloaded JSON** and choose the scope bundles you need:
+2. **Complete the web console setup**:
+   - **Select a project**: Choose an existing Google Cloud project from the top bar (or click **New Project** to create one).
+   - **Branding / Overview** (first time only — click **Get started**):
+     - **App name**: Any name (e.g., `ggl-c CLI`)
+     - **User support email**: Select your email address
+     - **Audience**: Select **External** for personal Gmail accounts (or **Internal** if using a Google Workspace organization)
+     - **Contact Information**: Enter your email address, accept the policy, and click **Create**
+   - **Add Test users** (required while **External** app is in **Testing** mode):
+     - Open **Audience** in the left menu → **Test users** → **Add users** → add the Google account email you plan to log in with. *(Without this, browser login fails with `Error 403: access_denied`.)*
+   - **Create the OAuth Client**:
+     - Open **Clients** in the left menu → **Create client**
+     - **Application type**: Select **Desktop app** *(do not select Web application)*
+     - **Name**: Any name (e.g., `ggl-c Desktop`)
+     - Click **Create** → **Download JSON** (`client_secret_<id>.apps.googleusercontent.com.json`)
+3. **Log in with the downloaded JSON** and choose the scope bundles you need:
    ```bash
    ggl-c auth login \
      --client-secret "./client_secret_xxxx.apps.googleusercontent.com.json" \
      --bundle gcp
    ```
    - The client secret is saved locally after the first login (or via `ggl-c auth setup <file>`), so future logins only need `ggl-c auth login --bundle gcp,workspace-readonly`.
+   - When the browser asks for consent, you may see a *"Google hasn't verified this app"* warning for your own Testing app — click **Continue** to proceed.
    - In headless / SSH environments, pass `--no-browser` to print the authorization URL instead of launching a browser.
    - Tokens refresh automatically using the stored refresh token.
 
 ### Option 2: Service Account Key (CI / Automation)
 
-1. **Create and download a Service Account JSON key**:
+1. **Open Service Accounts in Google Cloud Console**:
    ```bash
    ggl-c open serviceaccounts --project my-proj
    ```
-   Select a service account → **Keys** → **Add Key** → **Create new key** → **JSON** (the file contains `"type": "service_account"` and `"private_key"`).
-2. **Register the key with `ggl-c`**:
+2. **Create a service account and JSON key in the web console**:
+   - Click **+ Create service account** (or select an existing one).
+   - **Service account details**: Enter a **Service account name** (e.g., `ggl-c-automation`) and click **Create and continue**.
+   - **Permissions (optional)**: Select the IAM role(s) required for your tasks (e.g., `Viewer`, `Storage Object Admin`, `Secret Manager Secret Accessor`) and click **Done**.
+   - Click the service account email → open the **Keys** tab → **Add key** → **Create new key** → select **JSON** → **Create**.
+   - The downloaded JSON file contains `"type": "service_account"` and `"private_key"`.
+3. **Register the key with `ggl-c`**:
    ```bash
    ggl-c auth service-account ./service-account-key.json --bundle gcp
    ```
