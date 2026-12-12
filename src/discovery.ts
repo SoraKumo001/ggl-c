@@ -24,6 +24,7 @@ export interface DiscoveryMethod {
     { location: "path" | "query"; required?: boolean; type?: string; description?: string }
   >;
   request?: { $ref: string };
+  response?: { $ref: string };
   supportsMediaUpload?: boolean;
   supportsMediaDownload?: boolean;
   mediaUpload?: {

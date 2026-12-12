@@ -74,6 +74,7 @@ export async function firestoreGet(opts: {
   database?: string;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   dryRun?: boolean;
 }) {
   const project = await resolveProject(opts.project, opts.env);
@@ -87,6 +88,7 @@ export async function firestoreGet(opts: {
     flags: { name },
     env: opts.env,
     profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
     dryRun: opts.dryRun,
   });
 
@@ -112,6 +114,7 @@ export async function firestoreSet(opts: {
   database?: string;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   dryRun?: boolean;
 }) {
   const project = await resolveProject(opts.project, opts.env);
@@ -126,8 +129,224 @@ export async function firestoreSet(opts: {
     body: { fields: toFirestoreFields(opts.data) },
     env: opts.env,
     profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
     dryRun: opts.dryRun,
   });
+}
+
+export async function firestoreDelete(opts: {
+  docPath: string;
+  project?: string;
+  database?: string;
+  env?: string;
+  profile?: string;
+  impersonateServiceAccount?: string;
+  dryRun?: boolean;
+}) {
+  const project = await resolveProject(opts.project, opts.env);
+  const db = opts.database ?? "(default)";
+  const cleanDoc = opts.docPath.replace(/^\/+/, "");
+  const name = `projects/${project}/databases/${db}/documents/${cleanDoc}`;
+
+  return executeApiCall({
+    service: "firestore",
+    segments: ["projects", "databases", "documents", "delete"],
+    flags: { name },
+    env: opts.env,
+    profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
+    dryRun: opts.dryRun,
+  });
+}
+
+export async function firestoreList(opts: {
+  collectionPath: string;
+  pageSize?: number;
+  project?: string;
+  database?: string;
+  env?: string;
+  profile?: string;
+  impersonateServiceAccount?: string;
+  dryRun?: boolean;
+}) {
+  const project = await resolveProject(opts.project, opts.env);
+  const db = opts.database ?? "(default)";
+  const cleanCol = opts.collectionPath.replace(/^\/+|\/+$/g, "");
+  const parts = cleanCol.split("/");
+  const collectionId = parts.pop() ?? cleanCol;
+  const parentSuffix = parts.length > 0 ? `/${parts.join("/")}` : "";
+  const parent = `projects/${project}/databases/${db}/documents${parentSuffix}`;
+
+  const res = await executeApiCall({
+    service: "firestore",
+    segments: ["projects", "databases", "documents", "list"],
+    flags: {
+      parent,
+      collectionId,
+      ...(opts.pageSize ? { pageSize: String(opts.pageSize) } : {}),
+    },
+    env: opts.env,
+    profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
+    dryRun: opts.dryRun,
+  });
+
+  if (opts.dryRun || !res || typeof res !== "object") return res;
+  const docs = (
+    res as {
+      documents?: Array<{
+        name?: string;
+        fields?: Record<string, FirestoreValue>;
+        createTime?: string;
+        updateTime?: string;
+      }>;
+      nextPageToken?: string;
+    }
+  ).documents;
+  return {
+    documents: (docs ?? []).map((doc) => ({
+      name: doc.name,
+      data: doc.fields ? fromFirestoreFields(doc.fields) : {},
+      createTime: doc.createTime,
+      updateTime: doc.updateTime,
+    })),
+    ...((res as { nextPageToken?: string }).nextPageToken
+      ? { nextPageToken: (res as { nextPageToken?: string }).nextPageToken }
+      : {}),
+  };
+}
+
+function parseFilterLiteral(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed === "null") return null;
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+const FIRESTORE_OP_MAP: Array<[string, string]> = [
+  ["==", "EQUAL"],
+  ["!=", "NOT_EQUAL"],
+  [">=", "GREATER_THAN_OR_EQUAL"],
+  ["<=", "LESS_THAN_OR_EQUAL"],
+  [">", "GREATER_THAN"],
+  ["<", "LESS_THAN"],
+];
+
+export function buildStructuredQuery(opts: {
+  collectionId: string;
+  where?: string[];
+  orderBy?: string;
+  limit?: number;
+}): Record<string, unknown> {
+  const query: Record<string, unknown> = {
+    from: [{ collectionId: opts.collectionId }],
+  };
+
+  if (opts.where && opts.where.length > 0) {
+    const filters = opts.where.map((expr) => {
+      for (const [op, fsOp] of FIRESTORE_OP_MAP) {
+        const idx = expr.indexOf(op);
+        if (idx !== -1) {
+          const fieldPath = expr.slice(0, idx).trim();
+          const valRaw = expr.slice(idx + op.length);
+          return {
+            fieldFilter: {
+              field: { fieldPath },
+              op: fsOp,
+              value: toFirestoreValue(parseFilterLiteral(valRaw)),
+            },
+          };
+        }
+      }
+      throw new Error(
+        `Invalid --where expression "${expr}". Use format: field==value, field!=value, field>10, etc.`,
+      );
+    });
+    query.where = filters.length === 1 ? filters[0] : { compositeFilter: { op: "AND", filters } };
+  }
+
+  if (opts.orderBy) {
+    const [fieldPath, dir] = opts.orderBy.split(":");
+    query.orderBy = [
+      {
+        field: { fieldPath: fieldPath.trim() },
+        direction: dir?.toLowerCase() === "desc" ? "DESCENDING" : "ASCENDING",
+      },
+    ];
+  }
+
+  if (opts.limit !== undefined) {
+    query.limit = opts.limit;
+  }
+
+  return query;
+}
+
+export async function firestoreQuery(opts: {
+  collectionPath: string;
+  where?: string[];
+  orderBy?: string;
+  limit?: number;
+  project?: string;
+  database?: string;
+  env?: string;
+  profile?: string;
+  impersonateServiceAccount?: string;
+  dryRun?: boolean;
+}) {
+  const project = await resolveProject(opts.project, opts.env);
+  const db = opts.database ?? "(default)";
+  const cleanCol = opts.collectionPath.replace(/^\/+|\/+$/g, "");
+  const parts = cleanCol.split("/");
+  const collectionId = parts.pop() ?? cleanCol;
+  const parentSuffix = parts.length > 0 ? `/${parts.join("/")}` : "";
+  const parent = `projects/${project}/databases/${db}/documents${parentSuffix}`;
+
+  const structuredQuery = buildStructuredQuery({
+    collectionId,
+    where: opts.where,
+    orderBy: opts.orderBy,
+    limit: opts.limit,
+  });
+
+  const res = await executeApiCall({
+    service: "firestore",
+    segments: ["projects", "databases", "documents", "runQuery"],
+    flags: { parent },
+    body: { structuredQuery },
+    env: opts.env,
+    profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
+    dryRun: opts.dryRun,
+  });
+
+  if (opts.dryRun || !Array.isArray(res)) return res;
+  const results: Array<Record<string, unknown>> = [];
+  for (const row of res as Array<{
+    document?: {
+      name?: string;
+      fields?: Record<string, FirestoreValue>;
+      createTime?: string;
+      updateTime?: string;
+    };
+  }>) {
+    if (!row.document) continue;
+    results.push({
+      name: row.document.name,
+      data: row.document.fields ? fromFirestoreFields(row.document.fields) : {},
+      createTime: row.document.createTime,
+      updateTime: row.document.updateTime,
+    });
+  }
+  return results;
 }
 
 export async function fcmSend(opts: {
@@ -139,6 +358,7 @@ export async function fcmSend(opts: {
   project?: string;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   dryRun?: boolean;
 }) {
   if (!opts.token && !opts.topic) {
@@ -158,6 +378,7 @@ export async function fcmSend(opts: {
     body: { message },
     env: opts.env,
     profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
     dryRun: opts.dryRun,
   });
 }

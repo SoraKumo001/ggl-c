@@ -1,21 +1,24 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { describe, it } from "node:test";
 import { resolveScopes } from "../dist/auth.js";
 import { flattenBigQueryRows } from "../dist/bigquery.js";
 import { parseArgs, sliceUtf8ByBytes } from "../dist/cli.js";
+import { generateCompletion } from "../dist/completion.js";
 import { applyDefaultParams } from "../dist/config.js";
 import { buildRequestUrl, parseServiceSpec } from "../dist/discovery.js";
+import { runDoctor } from "../dist/doctor.js";
 import { formatApiError } from "../dist/errors.js";
 import { executeApiCall, executeRawCall } from "../dist/executor.js";
-import { fromFirestoreFields, toFirestoreFields } from "../dist/firebase.js";
+import { buildStructuredQuery, fromFirestoreFields, toFirestoreFields } from "../dist/firebase.js";
 import { formatOutput } from "../dist/format.js";
-import { gcsCp, parseGsUri, resolveSafeLocalPath } from "../dist/gcs.js";
+import { gcsCp, parseGsUri, resolveSafeLocalPath, signV4Url } from "../dist/gcs.js";
 import { fetchWithRetry } from "../dist/http.js";
 import { isPendingOperation } from "../dist/lro.js";
 import { getBrowserLaunchCommand, openConsolePage } from "../dist/open.js";
 import { searchCommands } from "../dist/search.js";
 import { decodeSecretPayload, encodeSecretPayload } from "../dist/secret.js";
-import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
+import { decodeGmailBody, encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
 
 describe("discovery helpers", () => {
   it("parses service specs with and without version", () => {
@@ -403,5 +406,98 @@ describe("regression fixes", () => {
     const scopes = resolveScopes({ bundle: "workspace-readonly" });
     assert.ok(scopes.includes("https://www.googleapis.com/auth/contacts.readonly"));
     assert.ok(scopes.includes("https://www.googleapis.com/auth/forms.body.readonly"));
+  });
+});
+
+describe("v0.2.0 features", () => {
+  it("generates GCS V4 signed URLs with RSA-SHA256", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const res = await signV4Url({
+      bucket: "my-bucket",
+      object: "dir/hello world.txt",
+      expiresSec: 600,
+      clientEmail: "sa@proj.iam.gserviceaccount.com",
+      now: new Date("2026-01-01T00:00:00Z"),
+      signFn: async (str) => {
+        const { createSign } = await import("node:crypto");
+        const s = createSign("RSA-SHA256");
+        s.update(str, "utf8");
+        return s.sign(pem, "hex");
+      },
+    });
+    assert.match(
+      res.url,
+      /^https:\/\/storage\.googleapis\.com\/my-bucket\/dir\/hello%20world\.txt\?/,
+    );
+    assert.match(res.url, /X-Goog-Algorithm=GOOG4-RSA-SHA256/);
+    assert.match(res.url, /X-Goog-Expires=600/);
+    assert.match(res.url, /X-Goog-Signature=[0-9a-f]{512}/);
+  });
+
+  it("decodes multipart Gmail message preferring text/plain", () => {
+    const body = decodeGmailBody({
+      mimeType: "multipart/alternative",
+      parts: [
+        {
+          mimeType: "text/html",
+          body: { data: Buffer.from("<p>HTML</p>", "utf8").toString("base64url") },
+        },
+        {
+          mimeType: "text/plain",
+          body: { data: Buffer.from("プレーン本文", "utf8").toString("base64url") },
+        },
+      ],
+    });
+    assert.equal(body, "プレーン本文");
+  });
+
+  it("builds Firestore StructuredQuery from multiple where clauses", () => {
+    const q = buildStructuredQuery({
+      collectionId: "users",
+      where: ["active==true", "age>=20"],
+      orderBy: "age:desc",
+      limit: 5,
+    });
+    assert.deepEqual(q.from, [{ collectionId: "users" }]);
+    assert.equal(q.limit, 5);
+    assert.equal(q.where.compositeFilter.op, "AND");
+    assert.equal(q.where.compositeFilter.filters.length, 2);
+    assert.deepEqual(q.where.compositeFilter.filters[1].fieldFilter.value, { integerValue: "20" });
+    assert.deepEqual(q.orderBy, [{ field: { fieldPath: "age" }, direction: "DESCENDING" }]);
+  });
+
+  it("generates shell completion scripts and rejects unknown shells", () => {
+    assert.match(generateCompletion("bash"), /complete -F _ggl_c_completions ggl-c/);
+    assert.match(generateCompletion("zsh"), /#compdef ggl-c/);
+    assert.match(generateCompletion("fish"), /complete -c ggl-c/);
+    assert.match(generateCompletion("powershell"), /Register-ArgumentCompleter/);
+    assert.throws(() => generateCompletion("tcsh"), /Unsupported shell/);
+  });
+
+  it("runs doctor diagnostics", async () => {
+    const info = await runDoctor();
+    assert.equal(info.node.version, process.version);
+    assert.ok(typeof info.cache.cachedDiscoveryFiles === "number");
+  });
+
+  it("enforces HTTP timeoutMs in fetchWithRetry", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (_url, init) =>
+      new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal.reason));
+      });
+    try {
+      await assert.rejects(
+        fetchWithRetry(
+          "https://example.googleapis.com/slow",
+          { method: "POST" },
+          { timeoutMs: 20, maxRetries: 0 },
+        ),
+        (err) => err?.name === "TimeoutError" || err?.name === "AbortError",
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

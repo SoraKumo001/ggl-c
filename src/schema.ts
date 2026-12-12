@@ -48,7 +48,11 @@ function expandSchema(
   return compact;
 }
 
-export async function inspectMethodSchema(segments: string[], maxDepth = 3) {
+export async function inspectMethodSchema(
+  segments: string[],
+  maxDepth = 3,
+  includeResponse = true,
+) {
   const normalized =
     segments.length === 1 && segments[0].includes(".") ? segments[0].split(".") : segments;
 
@@ -65,5 +69,12 @@ export async function inspectMethodSchema(segments: string[], maxDepth = 3) {
     requestBody: method.request?.$ref
       ? expandSchema(doc.schemas ?? {}, method.request.$ref, 0, maxDepth)
       : null,
+    ...(includeResponse
+      ? {
+          responseBody: method.response?.$ref
+            ? expandSchema(doc.schemas ?? {}, method.response.$ref, 0, maxDepth)
+            : null,
+        }
+      : {}),
   };
 }

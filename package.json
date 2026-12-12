@@ -1,6 +1,6 @@
 {
   "name": "ggl-c",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Agentic CLI for Google Cloud REST APIs powered by Google API Discovery Service",
   "type": "module",
   "bin": {

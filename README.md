@@ -156,6 +156,8 @@ ggl-c auth logout               # Remove active profile credentials (add --profi
 | `--fields <expr>` | Partial response projection (e.g., `"items(name,status)"`) |
 | `--max-bytes <N>` | Truncate output exceeding `N` bytes (also via `GXC_MAX_BYTES`) |
 | `--quota-project <id>` | Set `X-Goog-User-Project` header (`--no-quota-project` to disable) |
+| `--impersonate-service-account <email>` | Impersonate a target Service Account via IAM Credentials API |
+| `--http-timeout <sec>` | Per-request HTTP timeout in seconds (default 60; also `GXC_HTTP_TIMEOUT`) |
 | `--wait` | Poll Long-Running Operations (LROs) until completion |
 | `--page-all` | Fetch all pages and stream as NDJSON |
 
@@ -179,9 +181,14 @@ ggl-c gcs cp gs://my-bucket/app.js ./downloaded.js
 # Server-side copy between buckets
 ggl-c gcs cp gs://src-bucket/a.txt gs://dst-bucket/a.txt
 
-# Print object contents or delete
+# Print object contents, inspect metadata, create/delete buckets, or generate V4 signed URLs
 ggl-c gcs cat gs://my-bucket/config.json
+ggl-c gcs stat gs://my-bucket/config.json
 ggl-c gcs rm gs://my-bucket/old.txt
+ggl-c gcs rm gs://my-bucket/tmp/ --recursive --dry-run
+ggl-c gcs mb gs://my-new-bucket --project my-proj --location asia-northeast1
+ggl-c gcs rb gs://my-old-bucket
+ggl-c gcs sign-url gs://my-bucket/report.pdf --expires 3600
 ```
 
 ### BigQuery (`bq`)
@@ -194,21 +201,35 @@ ggl-c bq query "SELECT name, count FROM my_dataset.users LIMIT 10" \
   --location US \
   --format table
 
+# Estimate bytes scanned without executing (BigQuery dryRun)
+ggl-c bq query "SELECT * FROM my_dataset.events" --project my-proj --estimate
+
+# Browse datasets, tables, and schemas
+ggl-c bq datasets --project my-proj --format table
+ggl-c bq tables my_dataset --project my-proj --format table
+ggl-c bq schema my_dataset.users --project my-proj
+
 # Export query results as CSV
 ggl-c bq query "SELECT id, email FROM my_dataset.users" --format csv > users.csv
 ```
 
 ### Secret Manager (`secret`)
 
-Automatically handles Base64 decoding on `get` and encoding on `set`.
+Automatically handles Base64 decoding on `get` and encoding on `set` (creates the secret automatically if missing).
 
 ```bash
+# List secrets or inspect versions
+ggl-c secret list --project my-proj --format table
+ggl-c secret versions API_KEY --project my-proj --format table
+
 # Read latest (or specific) secret version
 ggl-c secret get API_KEY --project my-proj
 ggl-c secret get API_KEY --version 2 --project my-proj
 
-# Add a new secret version
+# Add a new secret version (inline, @file, or stdin -)
 ggl-c secret set API_KEY --value "super-secret-value" --project my-proj
+ggl-c secret set API_KEY --value @./secret.txt --project my-proj
+ggl-c secret delete OLD_KEY --project my-proj --dry-run
 ```
 
 ### Google Workspace (`ws`)
@@ -216,18 +237,25 @@ ggl-c secret set API_KEY --value "super-secret-value" --project my-proj
 Requires `workspace` or `workspace-readonly` scope bundle.
 
 ```bash
-# Send an email via Gmail (supports UTF-8 subjects, --cc, --bcc, --from)
+# List, read, or send emails via Gmail
+ggl-c ws gmail list --query "is:unread" --max-results 10 --format table
+ggl-c ws gmail read <message-id>
 ggl-c ws gmail send \
   --to alice@example.com \
   --subject "Weekly Report" \
   --body "Hello Alice!"
 
-# Export Google Docs / Sheets / Slides (pdf, md, docx, xlsx, csv, txt, html, pptx)
+# List, download, export, or upload files in Google Drive
+ggl-c ws drive ls --folder <folder-id> --format table
+ggl-c ws drive download --file-id <file-id> --out ./archive.zip
 ggl-c ws drive export --file-id <file-id> --mime-type pdf --out ./report.pdf
 ggl-c ws drive export --file-id <sheet-id> --mime-type csv --out ./data.csv
-
-# Upload a file to Google Drive
 ggl-c ws drive upload --file ./notes.md --name "Notes.md" --folder <folder-id>
+
+# Read/append Google Sheets and list upcoming Calendar events
+ggl-c ws sheets get --id <spreadsheetId> --range "Sheet1!A1:D20"
+ggl-c ws sheets append --id <spreadsheetId> --range "Sheet1!A1" --values '[["Alice",30]]'
+ggl-c ws calendar list --days 7 --format table
 ```
 
 ### Firebase (`fb`)
@@ -235,9 +263,12 @@ ggl-c ws drive upload --file ./notes.md --name "Notes.md" --folder <folder-id>
 Requires `firebase` (or `gcp`) scope bundle.
 
 ```bash
-# Firestore document get / set (automatically converts JSON <-> Firestore Value types)
+# Firestore document CRUD & structured queries (auto-converts JSON <-> Firestore Values)
 ggl-c fb firestore get --project my-proj --doc users/alice
 ggl-c fb firestore set --project my-proj --doc users/alice --body '{"name":"Alice","age":30}'
+ggl-c fb firestore list --project my-proj --collection users --limit 20
+ggl-c fb firestore query --project my-proj --collection users --where "age>=20" --order-by "age:desc"
+ggl-c fb firestore delete --project my-proj --doc users/alice --dry-run
 
 # Send a push notification via Firebase Cloud Messaging (FCM v1)
 ggl-c fb fcm send --project my-proj --topic news --title "Release" --body "v1.0 is live!"
@@ -349,7 +380,7 @@ Switch environments with `--env prod` (or `GXC_ENV=prod`).
 
 ### MCP Server
 
-`ggl-c mcp` starts a zero-dependency stdio JSON-RPC 2.0 MCP server exposing `gxc_search`, `gxc_schema`, `gxc_call`, and `gxc_raw`.
+`ggl-c mcp` starts a zero-dependency stdio JSON-RPC 2.0 MCP server exposing `gxc_search`, `gxc_schema`, `gxc_call`, `gxc_raw`, `gxc_gcs`, `gxc_bq`, `gxc_secret`, `gxc_workspace`, and `gxc_firebase`, plus MCP resources (`gxc://config`, `gxc://auth/status`, `gxc://skills/ggl-c`).
 
 ```json
 {
@@ -370,6 +401,13 @@ Install the bundled `SKILL.md` for Claude Code, Cursor, Gemini CLI, or other Age
 
 ```bash
 ggl-c skills install --dir ./.agents/skills
+```
+
+## Diagnostics & Shell Completion
+
+```bash
+ggl-c doctor                    # Check Node.js version, config, auth status, and cache/index health
+ggl-c completion bash           # Generate shell completions (bash | zsh | fish | powershell)
 ```
 
 ## Cache & Environment Variables

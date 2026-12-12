@@ -4,6 +4,7 @@ const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]);
 export interface RetryOptions {
   maxRetries?: number;
   baseDelayMs?: number;
+  timeoutMs?: number;
 }
 
 function parseRetryAfterMs(header: string | null): number | null {
@@ -22,13 +23,20 @@ export async function fetchWithRetry(
 ): Promise<Response> {
   const maxRetries = opts.maxRetries ?? 3;
   const baseDelayMs = opts.baseDelayMs ?? 500;
+  const timeoutMs = opts.timeoutMs ?? 60_000;
   const method = (init.method ?? "GET").toUpperCase();
 
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const res = await fetch(url, init);
+      const timeoutSignal = timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined;
+      const signal =
+        init.signal && timeoutSignal
+          ? AbortSignal.any([init.signal, timeoutSignal])
+          : (init.signal ?? timeoutSignal);
+
+      const res = await fetch(url, { ...init, ...(signal ? { signal } : {}) });
       const canRetryStatus =
         res.status === 429 ||
         (RETRYABLE_STATUSES.has(res.status) && IDEMPOTENT_METHODS.has(method));
@@ -46,7 +54,7 @@ export async function fetchWithRetry(
       await new Promise((r) => setTimeout(r, delayMs));
     } catch (err) {
       lastError = err;
-      if (!IDEMPOTENT_METHODS.has(method) || attempt === maxRetries) {
+      if (init.signal?.aborted || !IDEMPOTENT_METHODS.has(method) || attempt === maxRetries) {
         throw err;
       }
       const delayMs = Math.min(baseDelayMs * 2 ** attempt, 10_000);

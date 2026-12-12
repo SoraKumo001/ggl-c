@@ -15,12 +15,21 @@ import {
   setupOAuthClient,
   useProfile,
 } from "./auth.js";
-import { bigQueryQuery } from "./bigquery.js";
+import { bigQueryDatasets, bigQueryQuery, bigQuerySchema, bigQueryTables } from "./bigquery.js";
+import { generateCompletion } from "./completion.js";
 import { listServices } from "./discovery.js";
+import { runDoctor } from "./doctor.js";
 import { executeApiCall, executeRawCall } from "./executor.js";
-import { fcmSend, firestoreGet, firestoreSet } from "./firebase.js";
+import {
+  fcmSend,
+  firestoreDelete,
+  firestoreGet,
+  firestoreList,
+  firestoreQuery,
+  firestoreSet,
+} from "./firebase.js";
 import { formatOutput, type OutputFormat } from "./format.js";
-import { gcsCat, gcsCp, gcsLs, gcsRm } from "./gcs.js";
+import { gcsCat, gcsCp, gcsLs, gcsMb, gcsRb, gcsRm, gcsSignUrl, gcsStat } from "./gcs.js";
 import { runMcpServer } from "./mcp.js";
 import { openConsolePage } from "./open.js";
 import { inspectMethodSchema } from "./schema.js";
@@ -31,13 +40,26 @@ import {
   indexServices,
   searchCommands,
 } from "./search.js";
-import { secretGet, secretSet } from "./secret.js";
-import { exportDriveFile, sendGmailMessage, uploadDriveFile } from "./workspace.js";
+import { secretDelete, secretGet, secretList, secretSet, secretVersions } from "./secret.js";
+import {
+  calendarList,
+  driveDownload,
+  driveLs,
+  exportDriveFile,
+  gmailList,
+  gmailRead,
+  sendGmailMessage,
+  sheetsAppend,
+  sheetsGet,
+  uploadDriveFile,
+} from "./workspace.js";
 
 const KNOWN_BOOL_FLAGS = new Set([
   "help",
   "version",
   "dry-run",
+  "estimate",
+  "no-response",
   "force",
   "no-browser",
   "read-only",
@@ -56,7 +78,14 @@ const KNOWN_BOOL_FLAGS = new Set([
 export function parseArgs(argv: string[]) {
   const positional: string[] = [];
   const flags: Record<string, string> = {};
+  const multiFlags: Record<string, string[]> = {};
   const boolFlags = new Set<string>();
+
+  const pushFlag = (key: string, val: string) => {
+    flags[key] = val;
+    if (!multiFlags[key]) multiFlags[key] = [];
+    multiFlags[key].push(val);
+  };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -66,7 +95,7 @@ export function parseArgs(argv: string[]) {
     }
     const eqIdx = arg.indexOf("=");
     if (eqIdx !== -1) {
-      flags[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
+      pushFlag(arg.slice(2, eqIdx), arg.slice(eqIdx + 1));
     } else {
       const key = arg.slice(2);
       if (KNOWN_BOOL_FLAGS.has(key)) {
@@ -75,14 +104,14 @@ export function parseArgs(argv: string[]) {
       }
       const next = argv[i + 1];
       if (next !== undefined && !next.startsWith("--")) {
-        flags[key] = next;
+        pushFlag(key, next);
         i++;
       } else {
         boolFlags.add(key);
       }
     }
   }
-  return { positional, flags, boolFlags };
+  return { positional, flags, multiFlags, boolFlags };
 }
 
 let activeFormat: OutputFormat = "json";
@@ -187,9 +216,11 @@ async function installSkill(targetDir: string) {
 }
 
 async function main() {
-  const { positional, flags, boolFlags } = parseArgs(process.argv.slice(2));
+  const { positional, flags, multiFlags, boolFlags } = parseArgs(process.argv.slice(2));
   const [cmd, ...rest] = positional;
   const maxBytes = flags["max-bytes"] ? Number(flags["max-bytes"]) : undefined;
+  const impersonateServiceAccount = flags["impersonate-service-account"];
+  const httpTimeoutSec = flags["http-timeout"] ? Number(flags["http-timeout"]) : undefined;
 
   if (flags.format) {
     if (flags.format !== "json" && flags.format !== "table" && flags.format !== "csv") {
@@ -208,29 +239,43 @@ async function main() {
       `${[
         "Usage:",
         "  ggl-c --version",
+        "  ggl-c doctor [--env name] [--profile name]",
+        "  ggl-c completion <bash|zsh|fish|powershell>",
         "  ggl-c init [--project id] [--location loc] [--zone zone] [--force]",
         "  ggl-c skills install --dir <path>",
         "  ggl-c auth <setup|login|service-account|use|list|bundles|status|logout> [--profile name] [--bundle name] [--client-secret file] [--scopes s1,s2] [--no-browser]",
         "  ggl-c cli search <query> [--service <name>] [--limit 10]",
         "  ggl-c cli index [service...] [--workspace] [--firebase] [--all-defaults]",
-        "  ggl-c secret <get|set> <name> [--version latest] [--value text] [--project id] [--dry-run]",
-        "  ggl-c bq query <sql> [--project id] [--location loc] [--max-results N] [--dry-run]",
-        "  ggl-c ws gmail send --to <email> --subject <text> --body <text> [--cc ...] [--bcc ...] [--dry-run]",
-        "  ggl-c ws drive export --file-id <id> --mime-type <pdf|md|docx|xlsx|csv|...> --out <file> [--dry-run]",
-        "  ggl-c ws drive upload --file <path> [--name <name>] [--folder <id>] [--dry-run]",
-        "  ggl-c fb firestore <get|set> --doc <col/id> [--body '{...}'] [--project id] [--database (default)] [--dry-run]",
+        "  ggl-c secret <get|set|list|versions|delete> [name] [--version latest] [--value text|@file|-] [--project id] [--dry-run]",
+        "  ggl-c bq <query|datasets|tables|schema> [sql|dataset|dataset.table] [--project id] [--location loc] [--max-results N] [--estimate] [--dry-run]",
+        "  ggl-c ws gmail <list|read|send> [--query q] [--to email] [--subject text] [--body text] [--dry-run]",
+        "  ggl-c ws drive <ls|download|export|upload> [--file-id id] [--mime-type type] [--out file] [--file path] [--dry-run]",
+        "  ggl-c ws sheets <get|append> --id <spreadsheetId> --range <A1> [--values '[[...]]'] [--dry-run]",
+        "  ggl-c ws calendar list [--calendar primary] [--days 7] [--max-results 20]",
+        "  ggl-c fb firestore <get|set|delete|list|query> [--doc col/id] [--collection col] [--where expr] [--order-by f:desc] [--body '{...}'] [--dry-run]",
         "  ggl-c fb fcm send (--token <t> | --topic <t>) --title <text> --body <text> [--project id] [--dry-run]",
-        "  ggl-c gcs <ls|cp|rm|cat> [gs://bucket/path...] [--recursive] [--resumable] [--dry-run]",
+        "  ggl-c gcs <ls|cp|rm|cat|stat|mb|rb|sign-url> [gs://bucket/path...] [--recursive] [--resumable] [--expires 3600] [--dry-run]",
         "  ggl-c cache clear",
-        "  ggl-c schema <service[@version]> <resource...> <method> [--depth 3]",
+        "  ggl-c schema <service[@version]> <resource...> <method> [--depth 3] [--no-response]",
         "  ggl-c services list [--all]",
         "  ggl-c open [oauth|oauth-personal|oauth-clients|credentials|library|iam|serviceaccounts|billing|firebase|dashboard] [--project id] [--api name] [--print]",
         "  ggl-c raw <METHOD> <URL> [--body '{...}'|@file|-] [--fields '...'] [--quota-project id] [--wait] [--dry-run]",
         "  ggl-c mcp [--read-only] [--profile name]",
-        "  ggl-c <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--format json|table|csv] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--quota-project id] [--max-bytes N] [--dry-run]",
+        "  ggl-c <service[@version]> <resource...> <method> [--param val] [--body '{...}'|@file|-] [--fields '...'] [--format json|table|csv] [--upload file] [--download file] [--page-all] [--wait] [--env name] [--profile name] [--impersonate-service-account email] [--quota-project id] [--http-timeout sec] [--max-bytes N] [--dry-run]",
       ].join("\n")}\n`,
     );
     process.exit(cmd ? 0 : 1);
+  }
+
+  if (cmd === "doctor") {
+    writeJson(await runDoctor({ env: flags.env, profile: flags.profile }), { maxBytes });
+    return;
+  }
+
+  if (cmd === "completion") {
+    const shell = rest[0] ?? "bash";
+    process.stdout.write(generateCompletion(shell));
+    return;
   }
 
   if (cmd === "skills") {
@@ -246,6 +291,48 @@ async function main() {
   if (cmd === "secret") {
     const [action, name] = rest;
     const dryRun = boolFlags.has("dry-run");
+    if (action === "list") {
+      writeJson(
+        await secretList({
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (action === "versions") {
+      if (!name) throw new Error("Usage: ggl-c secret versions <name> [--project id]");
+      writeJson(
+        await secretVersions({
+          name,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (action === "delete") {
+      if (!name) throw new Error("Usage: ggl-c secret delete <name> [--project id]");
+      writeJson(
+        await secretDelete({
+          name,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+      );
+      return;
+    }
     if (action === "get") {
       if (!name)
         throw new Error("Usage: ggl-c secret get <name> [--version latest] [--project id]");
@@ -256,6 +343,7 @@ async function main() {
           project: flags.project,
           env: flags.env,
           profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
       );
@@ -273,16 +361,20 @@ async function main() {
           project: flags.project,
           env: flags.env,
           profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
       );
       return;
     }
-    throw new Error(`Unknown secret command: "${action ?? ""}". Use: get, set`);
+    throw new Error(
+      `Unknown secret command: "${action ?? ""}". Use: get, set, list, versions, delete`,
+    );
   }
 
   if (cmd === "bq") {
     const [action, ...sqlParts] = rest;
+    const dryRun = boolFlags.has("dry-run");
     if (action === "query") {
       const sql = sqlParts.join(" ") || flags.sql;
       if (!sql) throw new Error("Usage: ggl-c bq query <sql> [--project id] [--location loc]");
@@ -292,15 +384,62 @@ async function main() {
           project: flags.project,
           location: flags.location,
           maxResults: flags["max-results"] ? Number(flags["max-results"]) : undefined,
+          estimate: boolFlags.has("estimate"),
           env: flags.env,
           profile: flags.profile,
-          dryRun: boolFlags.has("dry-run"),
+          impersonateServiceAccount,
+          dryRun,
         }),
         { maxBytes },
       );
       return;
     }
-    throw new Error(`Unknown bq command: "${action ?? ""}". Use: query`);
+    if (action === "datasets") {
+      writeJson(
+        await bigQueryDatasets({
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (action === "tables") {
+      const dataset = sqlParts[0] ?? flags.dataset;
+      if (!dataset) throw new Error("Usage: ggl-c bq tables <dataset> [--project id]");
+      writeJson(
+        await bigQueryTables({
+          dataset,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (action === "schema") {
+      const datasetTable = sqlParts[0] ?? flags.table;
+      if (!datasetTable) throw new Error("Usage: ggl-c bq schema <dataset.table> [--project id]");
+      writeJson(
+        await bigQuerySchema({
+          datasetTable,
+          project: flags.project,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    throw new Error(`Unknown bq command: "${action ?? ""}". Use: query, datasets, tables, schema`);
   }
 
   if (cmd === "init") {
@@ -391,9 +530,36 @@ async function main() {
   }
 
   if (cmd === "ws") {
-    const [service, action] = rest;
+    const [service, action, arg] = rest;
     const dryRun = boolFlags.has("dry-run");
 
+    if (service === "gmail" && action === "list") {
+      writeJson(
+        await gmailList({
+          query: flags.query ?? flags.q ?? arg,
+          maxResults: flags["max-results"] ? Number(flags["max-results"]) : undefined,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (service === "gmail" && action === "read") {
+      const messageId = arg ?? flags.id ?? flags["message-id"];
+      if (!messageId) throw new Error("Usage: ggl-c ws gmail read <message-id>");
+      writeJson(
+        await gmailRead({
+          messageId,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
     if (service === "gmail" && action === "send") {
       if (!flags.to || !flags.subject || flags.body === undefined) {
         throw new Error("Usage: ggl-c ws gmail send --to <email> --subject <text> --body <text>");
@@ -407,6 +573,38 @@ async function main() {
           bcc: flags.bcc,
           from: flags.from,
           profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+      );
+      return;
+    }
+    if (service === "drive" && action === "ls") {
+      writeJson(
+        await driveLs({
+          query: flags.query ?? flags.q ?? arg,
+          folderId: flags.folder,
+          maxResults: flags["max-results"] ? Number(flags["max-results"]) : undefined,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (service === "drive" && action === "download") {
+      const fileId = flags["file-id"] ?? flags.fileId ?? arg;
+      const outPath = flags.out ?? flags.download;
+      if (!fileId || !outPath) {
+        throw new Error("Usage: ggl-c ws drive download --file-id <id> --out <file>");
+      }
+      writeJson(
+        await driveDownload({
+          fileId,
+          outPath,
+          profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
       );
@@ -427,6 +625,7 @@ async function main() {
           mimeType,
           outPath,
           profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
       );
@@ -445,13 +644,66 @@ async function main() {
           name: flags.name,
           folderId: flags.folder,
           profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
       );
       return;
     }
+    if (service === "sheets" && action === "get") {
+      const spreadsheetId = flags.id ?? flags["spreadsheet-id"] ?? arg;
+      if (!spreadsheetId || !flags.range) {
+        throw new Error("Usage: ggl-c ws sheets get --id <spreadsheetId> --range <Sheet1!A1:D20>");
+      }
+      writeJson(
+        await sheetsGet({
+          spreadsheetId,
+          range: flags.range,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (service === "sheets" && action === "append") {
+      const spreadsheetId = flags.id ?? flags["spreadsheet-id"] ?? arg;
+      if (!spreadsheetId || !flags.range || !flags.values) {
+        throw new Error(
+          "Usage: ggl-c ws sheets append --id <spreadsheetId> --range <Sheet1!A1> --values '[[...]]'",
+        );
+      }
+      const values = JSON.parse(flags.values) as unknown[][];
+      writeJson(
+        await sheetsAppend({
+          spreadsheetId,
+          range: flags.range,
+          values,
+          valueInputOption: flags["value-input-option"],
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+      );
+      return;
+    }
+    if (service === "calendar" && action === "list") {
+      writeJson(
+        await calendarList({
+          calendarId: flags.calendar,
+          days: flags.days ? Number(flags.days) : undefined,
+          maxResults: flags["max-results"] ? Number(flags["max-results"]) : undefined,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
     throw new Error(
-      `Unknown ws command: "${rest.join(" ")}". Use: gmail send, drive export, drive upload`,
+      `Unknown ws command: "${rest.join(" ")}". Use: gmail <list|read|send>, drive <ls|download|export|upload>, sheets <get|append>, calendar list`,
     );
   }
 
@@ -469,6 +721,7 @@ async function main() {
           database: flags.database,
           env: flags.env,
           profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
         { maxBytes },
@@ -490,8 +743,65 @@ async function main() {
           database: flags.database,
           env: flags.env,
           profile: flags.profile,
+          impersonateServiceAccount,
           dryRun,
         }),
+      );
+      return;
+    }
+    if (service === "firestore" && action === "delete") {
+      if (!flags.doc)
+        throw new Error("Usage: ggl-c fb firestore delete --doc <collection/id> [--project id]");
+      writeJson(
+        await firestoreDelete({
+          docPath: flags.doc,
+          project: flags.project,
+          database: flags.database,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+      );
+      return;
+    }
+    if (service === "firestore" && action === "list") {
+      if (!flags.collection)
+        throw new Error("Usage: ggl-c fb firestore list --collection <col> [--limit 20]");
+      writeJson(
+        await firestoreList({
+          collectionPath: flags.collection,
+          pageSize: flags.limit ? Number(flags.limit) : undefined,
+          project: flags.project,
+          database: flags.database,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
+      );
+      return;
+    }
+    if (service === "firestore" && action === "query") {
+      if (!flags.collection)
+        throw new Error(
+          "Usage: ggl-c fb firestore query --collection <col> [--where 'a==1'] [--order-by 'b:desc'] [--limit 20]",
+        );
+      writeJson(
+        await firestoreQuery({
+          collectionPath: flags.collection,
+          where: multiFlags.where,
+          orderBy: flags["order-by"],
+          limit: flags.limit ? Number(flags.limit) : undefined,
+          project: flags.project,
+          database: flags.database,
+          env: flags.env,
+          profile: flags.profile,
+          impersonateServiceAccount,
+          dryRun,
+        }),
+        { maxBytes },
       );
       return;
     }
@@ -517,7 +827,7 @@ async function main() {
       return;
     }
     throw new Error(
-      `Unknown fb command: "${rest.join(" ")}". Use: firestore get, firestore set, fcm send`,
+      `Unknown fb command: "${rest.join(" ")}". Use: firestore <get|set|delete|list|query>, fcm send`,
     );
   }
 
@@ -527,6 +837,7 @@ async function main() {
       project: flags.project,
       env: flags.env,
       profile: flags.profile,
+      impersonateServiceAccount,
       quotaProject: flags["quota-project"],
       noQuotaProject: boolFlags.has("no-quota-project"),
       dryRun: boolFlags.has("dry-run"),
@@ -536,9 +847,46 @@ async function main() {
       writeJson(await gcsLs(a1, { ...common, fields: flags.fields }), { maxBytes });
       return;
     }
+    if (action === "stat") {
+      if (!a1) throw new Error("Usage: ggl-c gcs stat gs://<bucket>[/<object>]");
+      writeJson(await gcsStat(a1, common), { maxBytes });
+      return;
+    }
+    if (action === "mb") {
+      if (!a1) throw new Error("Usage: ggl-c gcs mb gs://<bucket> [--project id] [--location loc]");
+      writeJson(await gcsMb(a1, { ...common, location: flags.location }));
+      return;
+    }
+    if (action === "rb") {
+      if (!a1) throw new Error("Usage: ggl-c gcs rb gs://<bucket>");
+      writeJson(await gcsRb(a1, common));
+      return;
+    }
+    if (action === "sign-url") {
+      if (!a1)
+        throw new Error(
+          "Usage: ggl-c gcs sign-url gs://<bucket>/<object> [--expires 3600] [--method GET]",
+        );
+      writeJson(
+        await gcsSignUrl(a1, {
+          ...common,
+          method: flags.method,
+          expiresSec: flags.expires ? Number(flags.expires) : undefined,
+          serviceAccount: flags["service-account"],
+        }),
+      );
+      return;
+    }
     if (action === "rm") {
-      if (!a1) throw new Error("Usage: ggl-c gcs rm gs://<bucket>/<object>");
-      writeJson(await gcsRm(a1, common));
+      if (!a1) throw new Error("Usage: ggl-c gcs rm gs://<bucket>/<object> [--recursive]");
+      writeJson(
+        await gcsRm(a1, {
+          ...common,
+          recursive: boolFlags.has("recursive"),
+          concurrency: flags.concurrency ? Number(flags.concurrency) : undefined,
+        }),
+        { maxBytes },
+      );
       return;
     }
     if (action === "cat") {
@@ -565,7 +913,9 @@ async function main() {
       );
       return;
     }
-    throw new Error(`Unknown gcs command: "${action ?? ""}". Use: ls, cp, rm, cat`);
+    throw new Error(
+      `Unknown gcs command: "${action ?? ""}". Use: ls, cp, rm, cat, stat, mb, rb, sign-url`,
+    );
   }
 
   if (cmd === "open") {
@@ -611,7 +961,8 @@ async function main() {
 
   if (cmd === "schema") {
     const depth = flags.depth ? Number(flags.depth) : 3;
-    writeJson(await inspectMethodSchema(rest, depth), { maxBytes });
+    const includeResponse = !boolFlags.has("no-response");
+    writeJson(await inspectMethodSchema(rest, depth, includeResponse), { maxBytes });
     return;
   }
 
@@ -643,8 +994,10 @@ async function main() {
       dryRun: boolFlags.has("dry-run"),
       wait: boolFlags.has("wait"),
       timeoutSec: flags.timeout ? Number(flags.timeout) : 300,
+      httpTimeoutSec,
       env: flags.env,
       profile: flags.profile,
+      impersonateServiceAccount,
       quotaProject: flags["quota-project"],
       noQuotaProject: boolFlags.has("no-quota-project"),
     });
@@ -668,8 +1021,10 @@ async function main() {
       dryRun,
       wait,
       timeoutSec,
+      httpTimeoutSec,
       env: flags.env,
       profile: flags.profile,
+      impersonateServiceAccount,
       quotaProject: flags["quota-project"],
       noQuotaProject,
     });
@@ -687,8 +1042,10 @@ async function main() {
       body,
       wait,
       timeoutSec,
+      httpTimeoutSec,
       env: flags.env,
       profile: flags.profile,
+      impersonateServiceAccount,
       quotaProject: flags["quota-project"],
       noQuotaProject,
     });

@@ -17,8 +17,10 @@ export interface ExecuteOptions {
   dryRun?: boolean;
   wait?: boolean;
   timeoutSec?: number;
+  httpTimeoutSec?: number;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   quotaProject?: string;
   noQuotaProject?: boolean;
   readOnly?: boolean;
@@ -115,15 +117,25 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
     };
   }
 
-  const token = await getAccessToken(opts.profile);
-  const res = await fetchWithRetry(url, {
-    method: method.httpMethod,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...extraHeaders,
-    },
-    ...(payload !== undefined ? { body: payload } : {}),
+  const httpTimeoutSec =
+    opts.httpTimeoutSec ??
+    (process.env.GXC_HTTP_TIMEOUT ? Number(process.env.GXC_HTTP_TIMEOUT) : undefined);
+
+  const token = await getAccessToken(opts.profile, {
+    impersonateServiceAccount: opts.impersonateServiceAccount,
   });
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: method.httpMethod,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...extraHeaders,
+      },
+      ...(payload !== undefined ? { body: payload } : {}),
+    },
+    httpTimeoutSec !== undefined ? { timeoutMs: httpTimeoutSec * 1000 } : {},
+  );
 
   if (!res.ok) {
     const text = await res.text();
@@ -170,8 +182,10 @@ export interface RawExecuteOptions {
   dryRun?: boolean;
   wait?: boolean;
   timeoutSec?: number;
+  httpTimeoutSec?: number;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   quotaProject?: string;
   noQuotaProject?: boolean;
   readOnly?: boolean;
@@ -225,15 +239,25 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
     };
   }
 
-  const token = await getAccessToken(opts.profile);
-  const res = await fetchWithRetry(url, {
-    method: httpMethod,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...extraHeaders,
-    },
-    ...(payload !== undefined ? { body: payload } : {}),
+  const httpTimeoutSec =
+    opts.httpTimeoutSec ??
+    (process.env.GXC_HTTP_TIMEOUT ? Number(process.env.GXC_HTTP_TIMEOUT) : undefined);
+
+  const token = await getAccessToken(opts.profile, {
+    impersonateServiceAccount: opts.impersonateServiceAccount,
   });
+  const res = await fetchWithRetry(
+    url,
+    {
+      method: httpMethod,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...extraHeaders,
+      },
+      ...(payload !== undefined ? { body: payload } : {}),
+    },
+    httpTimeoutSec !== undefined ? { timeoutMs: httpTimeoutSec * 1000 } : {},
+  );
 
   if (!res.ok) {
     const text = await res.text();

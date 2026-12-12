@@ -91,6 +91,7 @@ type StoredCredentials =
       accessToken: string;
       expiresAt: number;
       scopes: string[];
+      email?: string;
     }
   | {
       type: "service_account";
@@ -202,6 +203,7 @@ export async function listProfiles() {
       active: name === active,
       type: found.creds.type,
       ...(found.creds.type === "service_account" ? { clientEmail: found.creds.clientEmail } : {}),
+      ...(found.creds.type === "oauth" && found.creds.email ? { email: found.creds.email } : {}),
       scopes: found.creds.scopes,
     });
   }
@@ -375,6 +377,19 @@ export async function loginWithOAuth(opts: {
   }
 
   const expiresIn = Number(tokenJson.expires_in ?? 3600);
+  let email: string | undefined;
+  try {
+    const infoRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(String(tokenJson.access_token))}`,
+    );
+    if (infoRes.ok) {
+      const info = (await infoRes.json()) as { email?: string };
+      if (info.email) email = info.email;
+    }
+  } catch {
+    // optional email lookup
+  }
+
   const creds: StoredCredentials = {
     type: "oauth",
     clientId: client.clientId,
@@ -383,6 +398,7 @@ export async function loginWithOAuth(opts: {
     accessToken: String(tokenJson.access_token),
     expiresAt: Date.now() + expiresIn * 1000,
     scopes,
+    ...(email ? { email } : {}),
   };
   await writeSecretJson(getProfilePath(profile), creds);
 
@@ -390,6 +406,7 @@ export async function loginWithOAuth(opts: {
     authenticated: true,
     profile,
     type: "oauth",
+    ...(email ? { email } : {}),
     scopes,
     hasRefreshToken: Boolean(creds.refreshToken),
     expiresAt: new Date(creds.expiresAt).toISOString(),
@@ -429,6 +446,7 @@ export async function getAuthStatus(profileName?: string) {
       profile,
       source: found.file,
       type: "oauth",
+      ...(found.creds.email ? { email: found.creds.email } : {}),
       clientId: found.creds.clientId,
       scopes: found.creds.scopes,
       expiresAt: new Date(found.creds.expiresAt).toISOString(),
@@ -454,9 +472,48 @@ export async function getAuthStatus(profileName?: string) {
   };
 }
 
-export async function getAccessToken(profileName?: string): Promise<string> {
+export async function impersonateServiceAccount(
+  baseToken: string,
+  targetServiceAccount: string,
+  scopes: string[] = [DEFAULT_SCOPE],
+): Promise<string> {
+  const url = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(targetServiceAccount)}:generateAccessToken`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${baseToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ scope: scopes }),
+  });
+  const json = (await res.json()) as { accessToken?: string; error?: { message?: string } };
+  if (!res.ok || !json.accessToken) {
+    throw new Error(
+      `Service account impersonation failed for "${targetServiceAccount}": ${json.error?.message ?? res.status}`,
+    );
+  }
+  return json.accessToken;
+}
+
+export async function getServiceAccountKey(
+  profileName?: string,
+): Promise<{ clientEmail: string; privateKey: string } | null> {
+  const profile = await getActiveProfileName(profileName);
+  const found = await readProfileCreds(profile);
+  if (found?.creds.type !== "service_account") return null;
+  const raw = JSON.parse(await readFile(found.creds.keyFile, "utf8")) as {
+    client_email?: string;
+    private_key?: string;
+  };
+  if (!raw.client_email || !raw.private_key) return null;
+  return { clientEmail: raw.client_email, privateKey: raw.private_key };
+}
+
+async function getBaseAccessToken(
+  profileName?: string,
+): Promise<{ token: string; scopes: string[] }> {
   if (process.env.GXC_ACCESS_TOKEN) {
-    return process.env.GXC_ACCESS_TOKEN;
+    return { token: process.env.GXC_ACCESS_TOKEN, scopes: [DEFAULT_SCOPE] };
   }
 
   const profile = await getActiveProfileName(profileName);
@@ -464,7 +521,7 @@ export async function getAccessToken(profileName?: string): Promise<string> {
   if (found?.creds.type === "oauth") {
     const creds = found.creds;
     if (creds.accessToken && creds.expiresAt - 60_000 > Date.now()) {
-      return creds.accessToken;
+      return { token: creds.accessToken, scopes: creds.scopes };
     }
     if (!creds.refreshToken) {
       throw new Error(
@@ -493,14 +550,14 @@ export async function getAccessToken(profileName?: string): Promise<string> {
     }
     creds.expiresAt = Date.now() + Number(json.expires_in ?? 3600) * 1000;
     await writeSecretJson(found.file, creds);
-    return creds.accessToken;
+    return { token: creds.accessToken, scopes: creds.scopes };
   }
 
   if (found?.creds.type === "service_account") {
     const saAuth = new GoogleAuth({ keyFilename: found.creds.keyFile, scopes: found.creds.scopes });
     const token = await saAuth.getAccessToken();
     if (!token) throw new Error("Failed to obtain token from registered service account key.");
-    return token;
+    return { token, scopes: found.creds.scopes };
   }
 
   const adcAuth = new GoogleAuth({ scopes: [DEFAULT_SCOPE] });
@@ -510,5 +567,17 @@ export async function getAccessToken(profileName?: string): Promise<string> {
       "Not authenticated. Run `ggl-c auth login --client-secret <file>` or `ggl-c auth service-account <key.json>`.",
     );
   }
-  return token;
+  return { token, scopes: [DEFAULT_SCOPE] };
+}
+
+export async function getAccessToken(
+  profileName?: string,
+  opts: { impersonateServiceAccount?: string } = {},
+): Promise<string> {
+  const base = await getBaseAccessToken(profileName);
+  const targetSa = opts.impersonateServiceAccount ?? process.env.GXC_IMPERSONATE_SERVICE_ACCOUNT;
+  if (targetSa) {
+    return impersonateServiceAccount(base.token, targetSa, base.scopes);
+  }
+  return base.token;
 }

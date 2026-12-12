@@ -24,6 +24,7 @@ export async function secretGet(opts: {
   project?: string;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   dryRun?: boolean;
 }) {
   const project = await resolveProject(opts.project, opts.env);
@@ -38,6 +39,7 @@ export async function secretGet(opts: {
     flags: { name: fullName },
     env: opts.env,
     profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
     dryRun: opts.dryRun,
   });
 
@@ -50,12 +52,78 @@ export async function secretGet(opts: {
   };
 }
 
+export async function secretList(opts: {
+  project?: string;
+  env?: string;
+  profile?: string;
+  impersonateServiceAccount?: string;
+  dryRun?: boolean;
+}) {
+  const project = await resolveProject(opts.project, opts.env);
+  return executeApiCall({
+    service: "secretmanager",
+    segments: ["projects", "secrets", "list"],
+    flags: { parent: `projects/${project}` },
+    env: opts.env,
+    profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
+    dryRun: opts.dryRun,
+  });
+}
+
+export async function secretVersions(opts: {
+  name: string;
+  project?: string;
+  env?: string;
+  profile?: string;
+  impersonateServiceAccount?: string;
+  dryRun?: boolean;
+}) {
+  const project = await resolveProject(opts.project, opts.env);
+  const parent = opts.name.startsWith("projects/")
+    ? opts.name
+    : `projects/${project}/secrets/${opts.name}`;
+  return executeApiCall({
+    service: "secretmanager",
+    segments: ["projects", "secrets", "versions", "list"],
+    flags: { parent },
+    env: opts.env,
+    profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
+    dryRun: opts.dryRun,
+  });
+}
+
+export async function secretDelete(opts: {
+  name: string;
+  project?: string;
+  env?: string;
+  profile?: string;
+  impersonateServiceAccount?: string;
+  dryRun?: boolean;
+}) {
+  const project = await resolveProject(opts.project, opts.env);
+  const fullName = opts.name.startsWith("projects/")
+    ? opts.name
+    : `projects/${project}/secrets/${opts.name}`;
+  return executeApiCall({
+    service: "secretmanager",
+    segments: ["projects", "secrets", "delete"],
+    flags: { name: fullName },
+    env: opts.env,
+    profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
+    dryRun: opts.dryRun,
+  });
+}
+
 export async function secretSet(opts: {
   name: string;
   value: string;
   project?: string;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   dryRun?: boolean;
 }) {
   const project = await resolveProject(opts.project, opts.env);
@@ -74,6 +142,7 @@ export async function secretSet(opts: {
     },
     env: opts.env,
     profile: opts.profile,
+    impersonateServiceAccount: opts.impersonateServiceAccount,
     dryRun: opts.dryRun,
   };
 
@@ -93,6 +162,7 @@ export async function secretSet(opts: {
       body: { replication: { automatic: {} } },
       env: opts.env,
       profile: opts.profile,
+      impersonateServiceAccount: opts.impersonateServiceAccount,
     });
     return executeApiCall(addVersionOpts);
   }

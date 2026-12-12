@@ -1,6 +1,7 @@
+import { createHash, createSign } from "node:crypto";
 import { mkdir, open, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { getAccessToken } from "./auth.js";
+import { getAccessToken, getServiceAccountKey } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { formatApiError } from "./errors.js";
 import { executeApiCall } from "./executor.js";
@@ -39,6 +40,7 @@ export interface GcsCommonOpts {
   project?: string;
   env?: string;
   profile?: string;
+  impersonateServiceAccount?: string;
   quotaProject?: string;
   noQuotaProject?: boolean;
   dryRun?: boolean;
@@ -78,14 +80,214 @@ export async function gcsLs(
   });
 }
 
-export async function gcsRm(uri: string, opts: GcsCommonOpts = {}) {
+export async function gcsStat(uri: string, opts: GcsCommonOpts = {}) {
   const { bucket, object } = parseGsUri(uri);
-  if (!object) throw new Error(`Object path is required for rm: "${uri}"`);
+  if (!object) {
+    return executeApiCall({
+      service: "storage",
+      segments: ["buckets", "get"],
+      flags: { bucket },
+      ...opts,
+    });
+  }
+  return executeApiCall({
+    service: "storage",
+    segments: ["objects", "get"],
+    flags: { bucket, object },
+    ...opts,
+  });
+}
+
+export async function gcsMb(uri: string, opts: GcsCommonOpts & { location?: string } = {}) {
+  const { bucket } = parseGsUri(uri);
+  const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
+  const project = opts.project ?? config.project;
+  if (!project) throw new Error("Project ID is required to create a bucket. Pass --project <id>.");
+  const location = opts.location ?? config.location;
+  return executeApiCall({
+    service: "storage",
+    segments: ["buckets", "insert"],
+    flags: { project },
+    body: {
+      name: bucket,
+      ...(location ? { location } : {}),
+    },
+    ...opts,
+  });
+}
+
+export async function gcsRb(uri: string, opts: GcsCommonOpts = {}) {
+  const { bucket, object } = parseGsUri(uri);
+  if (object) {
+    throw new Error(`Bucket URI expected (gs://<bucket>), got "${uri}"`);
+  }
+  return executeApiCall({
+    service: "storage",
+    segments: ["buckets", "delete"],
+    flags: { bucket },
+    ...opts,
+  });
+}
+
+export async function gcsRm(
+  uri: string,
+  opts: GcsCommonOpts & { recursive?: boolean; concurrency?: number } = {},
+) {
+  const { bucket, object } = parseGsUri(uri);
+  if (opts.recursive) {
+    const srcPrefix = object ? (object.endsWith("/") ? object : `${object}/`) : "";
+    const listUri = `gs://${bucket}/${srcPrefix}`;
+    const items = await listAllObjects(listUri, opts);
+    if (opts.dryRun) {
+      return {
+        dryRun: true,
+        action: "delete",
+        count: items.length,
+        targets: items.map((i) => `gs://${bucket}/${i.name}`),
+      };
+    }
+    return runPool(items, opts.concurrency ?? 4, async (item) =>
+      executeApiCall({
+        service: "storage",
+        segments: ["objects", "delete"],
+        flags: { bucket, object: item.name },
+        ...opts,
+      }),
+    );
+  }
+  if (!object) throw new Error(`Object path is required for rm: "${uri}" (or pass --recursive)`);
   return executeApiCall({
     service: "storage",
     segments: ["objects", "delete"],
     flags: { bucket, object },
     ...opts,
+  });
+}
+
+function encodeRfc3986Path(path: string): string {
+  return path
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+}
+
+export async function signV4Url(opts: {
+  bucket: string;
+  object: string;
+  method?: string;
+  expiresSec?: number;
+  clientEmail: string;
+  signFn: (stringToSign: string) => Promise<string> | string;
+  now?: Date;
+}): Promise<{ url: string; method: string; expiresAt: string; clientEmail: string }> {
+  const method = (opts.method ?? "GET").toUpperCase();
+  const expiresSec = opts.expiresSec ?? 3600;
+  if (expiresSec < 1 || expiresSec > 604_800) {
+    throw new Error("Signed URL expiration (--expires) must be between 1 and 604800 seconds.");
+  }
+
+  const now = opts.now ?? new Date();
+  const datestamp = now.toISOString().slice(0, 10).replace(/-/g, "");
+  const timestamp = `${datestamp}T${now.toISOString().slice(11, 19).replace(/:/g, "")}Z`;
+  const credentialScope = `${datestamp}/auto/storage/goog4_request`;
+  const credential = `${opts.clientEmail}/${credentialScope}`;
+
+  const canonicalUri = `/${encodeURIComponent(opts.bucket)}/${encodeRfc3986Path(opts.object)}`;
+  const queryParams: Array<[string, string]> = [
+    ["X-Goog-Algorithm", "GOOG4-RSA-SHA256"],
+    ["X-Goog-Credential", credential],
+    ["X-Goog-Date", timestamp],
+    ["X-Goog-Expires", String(expiresSec)],
+    ["X-Goog-SignedHeaders", "host"],
+  ];
+  queryParams.sort((a, b) => a[0].localeCompare(b[0]));
+  const canonicalQuery = queryParams
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join("&");
+
+  const canonicalRequest = [
+    method,
+    canonicalUri,
+    canonicalQuery,
+    "host:storage.googleapis.com",
+    "",
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\n");
+
+  const hashedCanonicalRequest = createHash("sha256")
+    .update(canonicalRequest, "utf8")
+    .digest("hex");
+  const stringToSign = [
+    "GOOG4-RSA-SHA256",
+    timestamp,
+    credentialScope,
+    hashedCanonicalRequest,
+  ].join("\n");
+
+  const signature = await opts.signFn(stringToSign);
+  const url = `https://storage.googleapis.com${canonicalUri}?${canonicalQuery}&X-Goog-Signature=${signature}`;
+  return {
+    url,
+    method,
+    expiresAt: new Date(now.getTime() + expiresSec * 1000).toISOString(),
+    clientEmail: opts.clientEmail,
+  };
+}
+
+export async function gcsSignUrl(
+  uri: string,
+  opts: GcsCommonOpts & { method?: string; expiresSec?: number; serviceAccount?: string } = {},
+) {
+  const { bucket, object } = parseGsUri(uri);
+  if (!object) throw new Error(`Object path is required for sign-url: "${uri}"`);
+
+  const saKey = await getServiceAccountKey(opts.profile);
+  if (saKey && !opts.serviceAccount && !opts.impersonateServiceAccount) {
+    return signV4Url({
+      bucket,
+      object,
+      method: opts.method,
+      expiresSec: opts.expiresSec,
+      clientEmail: saKey.clientEmail,
+      signFn: (str) => {
+        const signer = createSign("RSA-SHA256");
+        signer.update(str, "utf8");
+        return signer.sign(saKey.privateKey, "hex");
+      },
+    });
+  }
+
+  const targetSa = opts.serviceAccount ?? opts.impersonateServiceAccount;
+  if (!targetSa) {
+    throw new Error(
+      "Signed URL requires a service_account profile or --service-account <email> (for IAM signBlob).",
+    );
+  }
+
+  const token = await getAccessToken(opts.profile);
+  return signV4Url({
+    bucket,
+    object,
+    method: opts.method,
+    expiresSec: opts.expiresSec,
+    clientEmail: targetSa,
+    signFn: async (str) => {
+      const signUrl = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(targetSa)}:signBlob`;
+      const res = await fetchWithRetry(signUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ payload: Buffer.from(str, "utf8").toString("base64") }),
+      });
+      const json = (await res.json()) as { signedBlob?: string; error?: unknown };
+      if (!res.ok || !json.signedBlob) {
+        throw new Error(JSON.stringify(formatApiError(res.status, json)));
+      }
+      return Buffer.from(json.signedBlob, "base64").toString("hex");
+    },
   });
 }
 
