@@ -16,64 +16,115 @@ An agentic, zero-`gcloud` CLI and MCP server for **Google Cloud**, **Google Work
 - **Human & Agent Friendly**: Outputs clean JSON by default, or switch to `--format table` / `--format csv` for human inspection. Includes `--dry-run` previews, `--fields` projection, `--wait` LRO polling, and `--page-all` pagination.
 - **Built-in MCP Server**: Expose Google API search, schema inspection, and execution over stdio JSON-RPC 2.0 (`ggl-c mcp`).
 
-## Installation
+## Quick Start
 
 Requires **Node.js 22+**.
 
-```bash
-# Global install (recommended)
-pnpm add -g ggl-c
-# or: npm install -g ggl-c
+### Run without installing (`npx` / `pnpm dlx`)
 
-# Or build from source
+```bash
+npx ggl-c --version
+npx ggl-c --help
+npx ggl-c cli search "cloud run services"
+# or with pnpm:
+pnpm dlx ggl-c --version
+```
+
+### Global install (recommended for daily use)
+
+```bash
+npm install -g ggl-c
+# or with pnpm:
+pnpm add -g ggl-c
+
+# Verify
+ggl-c --version
+ggl-c --help
+```
+
+### Build from source
+
+```bash
 pnpm install
 pnpm run build
 pnpm link --global
 ```
 
-Verify installation:
-
-```bash
-ggl-c --version
-ggl-c --help
-```
-
 ## Authentication
 
-Credentials are stored locally under `~/.config/gxc/`. Multiple named profiles are supported via `--profile <name>`.
+`ggl-c` works without `gcloud`. Credentials are stored locally under `~/.config/gxc/`, and you can manage multiple named profiles via `--profile <name>`.
 
-### Option 1: Browser OAuth 2.0 (Desktop Client)
+### Which JSON file do I have?
 
-1. Open Google Auth Platform to create/download a Desktop OAuth client JSON:
+Google Cloud issues two different JSON credential files — make sure to use the matching command:
+
+| JSON File | Top-level JSON key | Command | Typical Use |
+| :--- | :--- | :--- | :--- |
+| `client_secret_<id>.apps.googleusercontent.com.json` | `"installed"` / `"web"` | `ggl-c auth login --client-secret <file>` | Personal / interactive use (browser OAuth 2.0 + PKCE) |
+| `<project>-<hash>.json` (Service Account Key) | `"type": "service_account"` | `ggl-c auth service-account <file>` | CI/CD, servers, headless automation |
+
+> Passing an OAuth `client_secret_*.json` to `auth service-account` will return `Invalid service account key JSON.` — use `ggl-c auth login --client-secret <file>` instead.
+
+### Option 1: Browser OAuth 2.0 (Desktop Client — Recommended for Local Use)
+
+1. **Create a Desktop OAuth client JSON** in Google Auth Platform:
    ```bash
+   # Opens Google Auth Platform (Personal mode) in your browser
    ggl-c open oauth-personal
+   # Or open OAuth clients directly for a specific project:
+   ggl-c open oauth-clients --project my-proj
    ```
-2. Log in with the required scope bundles (`gcp`, `firebase`, `workspace`, `workspace-readonly`, `searchconsole`):
+   In the Console:
+   - Configure the consent screen if prompted (in **Testing** mode, add your own Google account under **Audience → Test users**).
+   - Create an OAuth client with Application type **Desktop app** and download the `client_secret_*.apps.googleusercontent.com.json` file.
+2. **Log in with the downloaded JSON** and choose the scope bundles you need:
    ```bash
-   # Save client secret once (optional) and log in
-   ggl-c auth login --client-secret ./client_secret.json --bundle gcp,workspace-readonly
-
-   # View available scope bundles
-   ggl-c auth bundles
+   ggl-c auth login \
+     --client-secret "./client_secret_xxxx.apps.googleusercontent.com.json" \
+     --bundle gcp
    ```
-   Pass `--no-browser` in headless/SSH environments to print the authorization URL instead of opening a browser.
+   - The client secret is saved locally after the first login (or via `ggl-c auth setup <file>`), so future logins only need `ggl-c auth login --bundle gcp,workspace-readonly`.
+   - In headless / SSH environments, pass `--no-browser` to print the authorization URL instead of launching a browser.
+   - Tokens refresh automatically using the stored refresh token.
 
-### Option 2: Service Account Key
+### Option 2: Service Account Key (CI / Automation)
+
+1. **Create and download a Service Account JSON key**:
+   ```bash
+   ggl-c open serviceaccounts --project my-proj
+   ```
+   Select a service account → **Keys** → **Add Key** → **Create new key** → **JSON** (the file contains `"type": "service_account"` and `"private_key"`).
+2. **Register the key with `ggl-c`**:
+   ```bash
+   ggl-c auth service-account ./service-account-key.json --bundle gcp
+   ```
+   You can also save it under a named profile:
+   ```bash
+   ggl-c auth service-account ./prod-sa.json --profile prod --bundle gcp
+   ```
+
+### Scope Bundles
+
+Combine multiple bundles with commas (`--bundle gcp,workspace-readonly,firebase`), or pass custom OAuth scope URLs via `--scopes s1,s2`. Run `ggl-c auth bundles` to inspect the exact URLs.
+
+| Bundle | Access |
+| :--- | :--- |
+| `gcp` | Google Cloud Platform (`cloud-platform`) |
+| `firebase` | Firebase + Google Cloud Platform |
+| `workspace-readonly` | Read-only Gmail, Drive, Calendar, Sheets, Docs, Slides, Tasks, Contacts, Forms |
+| `workspace` | Read/write Gmail (send/modify), Drive, Calendar, Sheets, Docs, Slides, Tasks, Contacts, Forms |
+| `searchconsole` | Google Search Console (`webmasters`) |
+
+### Managing Profiles & Fallback Auth
 
 ```bash
-ggl-c auth service-account ./service-account-key.json --bundle gcp
+ggl-c auth status               # Check active profile, type, scopes, and token expiry
+ggl-c auth list                 # List all saved profiles
+ggl-c auth use prod             # Switch default active profile
+ggl-c auth logout               # Remove active profile credentials (add --profile <name> to target another)
 ```
 
-### Managing Profiles & Status
-
-```bash
-ggl-c auth status               # Check active profile and token status
-ggl-c auth list                 # List saved profiles
-ggl-c auth use prod             # Switch active profile
-ggl-c auth logout               # Remove active profile credentials
-```
-
-> **Fallback auth**: If no profile is configured, `ggl-c` automatically falls back to `GXC_ACCESS_TOKEN` or Application Default Credentials (ADC).
+> **Fallback auth**: If no profile is configured, `ggl-c` falls back to `GXC_ACCESS_TOKEN` (environment variable) or Application Default Credentials (ADC / `GOOGLE_APPLICATION_CREDENTIALS`).
 
 ## Common Global Flags
 
