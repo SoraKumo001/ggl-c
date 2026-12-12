@@ -49,7 +49,7 @@ const TOOLS = [
   {
     name: "gxc_call",
     description:
-      "Execute a Google Cloud REST API method via gxc. Use dryRun=true to preview mutations first.",
+      "Execute a Google Cloud REST API method via ggl-c. Use dryRun=true to preview mutations first.",
     inputSchema: {
       type: "object",
       properties: {
@@ -110,7 +110,7 @@ async function handleRequest(req: RpcRequest, opts: McpServerOptions) {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "gxc", version: "0.1.0" },
+          serverInfo: { name: "ggl-c", version: "0.1.0" },
         },
       });
       return;

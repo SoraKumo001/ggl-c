@@ -5,7 +5,7 @@ export function formatApiError(status: number, body: unknown) {
 
   if (status === 401) {
     hint =
-      "Run `gxc auth login` (or `gxc auth service-account <key.json>`) to refresh credentials.";
+      "Run `ggl-c auth login` (or `ggl-c auth service-account <key.json>`) to refresh credentials.";
   } else if (status === 403) {
     const serviceDisabled = details.find(
       (d): d is { reason?: string; metadata?: Record<string, string> } =>
@@ -16,7 +16,7 @@ export function formatApiError(status: number, body: unknown) {
     if (serviceDisabled?.metadata?.service && serviceDisabled.metadata.consumer) {
       const api = serviceDisabled.metadata.service;
       const project = serviceDisabled.metadata.consumer.replace(/^projects\//, "");
-      hint = `API is disabled. Enable it with: gxc serviceusage services enable --name projects/${project}/services/${api} --wait`;
+      hint = `API is disabled. Enable it with: ggl-c serviceusage services enable --name projects/${project}/services/${api} --wait`;
     } else {
       hint = "Check IAM permissions for the active ADC account or service account.";
     }

@@ -110,7 +110,7 @@ async function initConfigFile(flags: Record<string, string>, force: boolean) {
   const project = flags.project ?? "my-gcp-project";
   const location = flags.location ?? "asia-northeast1";
   const zone = flags.zone ?? `${location}-a`;
-  const template = `import { defineConfig } from "gxc";
+  const template = `import { defineConfig } from "ggl-c";
 
 export default defineConfig({
   project: "${project}",
@@ -204,7 +204,8 @@ async function main() {
     const [action, name] = rest;
     const dryRun = boolFlags.has("dry-run");
     if (action === "get") {
-      if (!name) throw new Error("Usage: gxc secret get <name> [--version latest] [--project id]");
+      if (!name)
+        throw new Error("Usage: ggl-c secret get <name> [--version latest] [--project id]");
       writeJson(
         await secretGet({
           name,
@@ -219,7 +220,7 @@ async function main() {
     }
     if (action === "set") {
       if (!name || flags.value === undefined) {
-        throw new Error("Usage: gxc secret set <name> --value <text> [--project id]");
+        throw new Error("Usage: ggl-c secret set <name> --value <text> [--project id]");
       }
       writeJson(
         await secretSet({
@@ -240,7 +241,7 @@ async function main() {
     const [action, ...sqlParts] = rest;
     if (action === "query") {
       const sql = sqlParts.join(" ") || flags.sql;
-      if (!sql) throw new Error("Usage: gxc bq query <sql> [--project id] [--location loc]");
+      if (!sql) throw new Error("Usage: ggl-c bq query <sql> [--project id] [--location loc]");
       writeJson(
         await bigQueryQuery({
           sql,
@@ -300,7 +301,7 @@ async function main() {
     }
     if (sub === "setup") {
       const file = arg ?? flags["client-secret"];
-      if (!file) throw new Error("Usage: gxc auth setup <client_secret.json>");
+      if (!file) throw new Error("Usage: ggl-c auth setup <client_secret.json>");
       writeJson(await setupOAuthClient(file));
       return;
     }
@@ -318,13 +319,13 @@ async function main() {
     if (sub === "service-account") {
       if (!arg)
         throw new Error(
-          "Usage: gxc auth service-account <key.json> [--profile name] [--bundle ...] [--scopes ...]",
+          "Usage: ggl-c auth service-account <key.json> [--profile name] [--bundle ...] [--scopes ...]",
         );
       writeJson(await registerServiceAccount(arg, scopes, flags.profile));
       return;
     }
     if (sub === "use") {
-      if (!arg) throw new Error("Usage: gxc auth use <profile>");
+      if (!arg) throw new Error("Usage: ggl-c auth use <profile>");
       writeJson(await useProfile(arg));
       return;
     }
@@ -351,7 +352,7 @@ async function main() {
 
     if (service === "gmail" && action === "send") {
       if (!flags.to || !flags.subject || flags.body === undefined) {
-        throw new Error("Usage: gxc ws gmail send --to <email> --subject <text> --body <text>");
+        throw new Error("Usage: ggl-c ws gmail send --to <email> --subject <text> --body <text>");
       }
       writeJson(
         await sendGmailMessage({
@@ -373,7 +374,7 @@ async function main() {
       const outPath = flags.out ?? flags.download;
       if (!fileId || !mimeType || !outPath) {
         throw new Error(
-          "Usage: gxc ws drive export --file-id <id> --mime-type <pdf|md|...> --out <file>",
+          "Usage: ggl-c ws drive export --file-id <id> --mime-type <pdf|md|...> --out <file>",
         );
       }
       writeJson(
@@ -390,7 +391,9 @@ async function main() {
     if (service === "drive" && action === "upload") {
       const filePath = flags.file ?? flags.upload;
       if (!filePath) {
-        throw new Error("Usage: gxc ws drive upload --file <path> [--name <name>] [--folder <id>]");
+        throw new Error(
+          "Usage: ggl-c ws drive upload --file <path> [--name <name>] [--folder <id>]",
+        );
       }
       writeJson(
         await uploadDriveFile({
@@ -414,7 +417,7 @@ async function main() {
 
     if (service === "firestore" && action === "get") {
       if (!flags.doc)
-        throw new Error("Usage: gxc fb firestore get --doc <collection/id> [--project id]");
+        throw new Error("Usage: ggl-c fb firestore get --doc <collection/id> [--project id]");
       writeJson(
         await firestoreGet({
           docPath: flags.doc,
@@ -431,7 +434,7 @@ async function main() {
     if (service === "firestore" && action === "set") {
       if (!flags.doc || !flags.body) {
         throw new Error(
-          "Usage: gxc fb firestore set --doc <collection/id> --body '{...}' [--project id]",
+          "Usage: ggl-c fb firestore set --doc <collection/id> --body '{...}' [--project id]",
         );
       }
       const data = (await loadBody(flags.body)) as Record<string, unknown>;
@@ -451,7 +454,7 @@ async function main() {
     if (service === "fcm" && action === "send") {
       if ((!flags.token && !flags.topic) || !flags.title || flags.body === undefined) {
         throw new Error(
-          "Usage: gxc fb fcm send (--token <t> | --topic <t>) --title <text> --body <text>",
+          "Usage: ggl-c fb fcm send (--token <t> | --topic <t>) --title <text> --body <text>",
         );
       }
       writeJson(
@@ -490,12 +493,12 @@ async function main() {
       return;
     }
     if (action === "rm") {
-      if (!a1) throw new Error("Usage: gxc gcs rm gs://<bucket>/<object>");
+      if (!a1) throw new Error("Usage: ggl-c gcs rm gs://<bucket>/<object>");
       writeJson(await gcsRm(a1, common));
       return;
     }
     if (action === "cat") {
-      if (!a1) throw new Error("Usage: gxc gcs cat gs://<bucket>/<object>");
+      if (!a1) throw new Error("Usage: ggl-c gcs cat gs://<bucket>/<object>");
       const out = await gcsCat(a1, common);
       if (typeof out === "string") {
         process.stdout.write(out);
@@ -505,7 +508,8 @@ async function main() {
       return;
     }
     if (action === "cp") {
-      if (!a1 || !a2) throw new Error("Usage: gxc gcs cp <src> <dst> [--recursive] [--resumable]");
+      if (!a1 || !a2)
+        throw new Error("Usage: ggl-c gcs cp <src> <dst> [--recursive] [--resumable]");
       writeJson(
         await gcsCp(a1, a2, {
           ...common,
@@ -585,7 +589,7 @@ async function main() {
   if (cmd === "raw") {
     const [httpMethod, url] = rest;
     if (!httpMethod || !url) {
-      throw new Error("Usage: gxc raw <METHOD> <URL>");
+      throw new Error("Usage: ggl-c raw <METHOD> <URL>");
     }
     const result = await executeRawCall({
       httpMethod,

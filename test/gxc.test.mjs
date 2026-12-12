@@ -11,7 +11,7 @@ import { formatOutput } from "../dist/format.js";
 import { gcsCp, parseGsUri } from "../dist/gcs.js";
 import { fetchWithRetry } from "../dist/http.js";
 import { isPendingOperation } from "../dist/lro.js";
-import { openConsolePage } from "../dist/open.js";
+import { getBrowserLaunchCommand, openConsolePage } from "../dist/open.js";
 import { decodeSecretPayload, encodeSecretPayload } from "../dist/secret.js";
 import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
 
@@ -76,13 +76,13 @@ describe("error formatting", () => {
     });
     assert.match(
       out.hint ?? "",
-      /gxc serviceusage services enable --name projects\/my-proj\/services\/searchconsole\.googleapis\.com --wait/,
+      /ggl-c serviceusage services enable --name projects\/my-proj\/services\/searchconsole\.googleapis\.com --wait/,
     );
   });
 
   it("adds login hint for 401", () => {
     const out = formatApiError(401, { error: { message: "Unauthorized" } });
-    assert.match(out.hint ?? "", /gxc auth login/);
+    assert.match(out.hint ?? "", /ggl-c auth login/);
   });
 });
 
@@ -160,6 +160,23 @@ describe("openConsolePage", () => {
     const res = await openConsolePage("oauth", { project: "demo-proj", printOnly: true });
     assert.equal(res.opened, false);
     assert.equal(res.url, "https://console.cloud.google.com/auth/overview?project=demo-proj");
+  });
+
+  it("uses rundll32 on win32 so & in OAuth URLs is not split by cmd.exe", () => {
+    const oauthUrl =
+      "https://accounts.google.com/o/oauth2/v2/auth?client_id=123&redirect_uri=http%3A%2F%2F127.0.0.1%3A9999%2Fcallback&response_type=code";
+    assert.deepEqual(getBrowserLaunchCommand(oauthUrl, "win32"), {
+      command: "rundll32",
+      args: ["url.dll,FileProtocolHandler", oauthUrl],
+    });
+    assert.deepEqual(getBrowserLaunchCommand(oauthUrl, "darwin"), {
+      command: "open",
+      args: [oauthUrl],
+    });
+    assert.deepEqual(getBrowserLaunchCommand(oauthUrl, "linux"), {
+      command: "xdg-open",
+      args: [oauthUrl],
+    });
   });
 });
 

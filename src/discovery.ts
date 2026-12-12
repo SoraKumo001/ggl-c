@@ -164,7 +164,7 @@ export function flattenMethods(doc: DiscoveryDoc, serviceLabel = doc.name): Flat
       const segs = [...path, name];
       out.push({
         service: serviceLabel,
-        command: `gxc ${serviceLabel} ${segs.join(" ")}`,
+        command: `ggl-c ${serviceLabel} ${segs.join(" ")}`,
         methodId: method.id ?? `${doc.name}.${segs.join(".")}`,
         httpMethod: method.httpMethod,
         description: (method.description ?? "").replace(/\s+/g, " ").trim(),

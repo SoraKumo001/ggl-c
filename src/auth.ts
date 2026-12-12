@@ -247,7 +247,7 @@ export async function loginWithOAuth(opts: {
 
   if (!client) {
     throw new Error(
-      "OAuth client is not configured. Run `gxc open oauth-personal` to download a Desktop OAuth JSON, then run `gxc auth login --client-secret <path>`.",
+      "OAuth client is not configured. Run `ggl-c open oauth-personal` to download a Desktop OAuth JSON, then run `ggl-c auth login --client-secret <path>`.",
     );
   }
 
@@ -285,7 +285,7 @@ export async function loginWithOAuth(opts: {
           }
 
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-          res.end("<h3>gxc authentication succeeded. You can close this tab.</h3>");
+          res.end("<h3>ggl-c authentication succeeded. You can close this tab.</h3>");
           server.close();
           resolveAuth({ code: authCode, redirectUri });
         } catch (e) {
@@ -419,7 +419,7 @@ export async function getAuthStatus(profileName?: string) {
     authenticated: false,
     profile,
     fallback: "Application Default Credentials (ADC)",
-    hint: "Run `gxc auth login --client-secret <file>` or `gxc auth service-account <key.json>`.",
+    hint: "Run `ggl-c auth login --client-secret <file>` or `ggl-c auth service-account <key.json>`.",
   };
 }
 
@@ -437,7 +437,7 @@ export async function getAccessToken(profileName?: string): Promise<string> {
     }
     if (!creds.refreshToken) {
       throw new Error(
-        `OAuth token expired for profile "${profile}". Run \`gxc auth login --profile ${profile}\`.`,
+        `OAuth token expired for profile "${profile}". Run \`ggl-c auth login --profile ${profile}\`.`,
       );
     }
     const res = await fetch(TOKEN_URL, {
@@ -453,7 +453,7 @@ export async function getAccessToken(profileName?: string): Promise<string> {
     const json = (await res.json()) as Record<string, unknown>;
     if (!res.ok || !json.access_token) {
       throw new Error(
-        `Failed to refresh OAuth token: ${JSON.stringify(json)}. Run \`gxc auth login\`.`,
+        `Failed to refresh OAuth token: ${JSON.stringify(json)}. Run \`ggl-c auth login\`.`,
       );
     }
     creds.accessToken = String(json.access_token);
@@ -473,7 +473,7 @@ export async function getAccessToken(profileName?: string): Promise<string> {
   const token = await adcAuth.getAccessToken();
   if (!token) {
     throw new Error(
-      "Not authenticated. Run `gxc auth login --client-secret <file>` or `gxc auth service-account <key.json>`.",
+      "Not authenticated. Run `ggl-c auth login --client-secret <file>` or `ggl-c auth service-account <key.json>`.",
     );
   }
   return token;

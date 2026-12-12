@@ -57,7 +57,7 @@ export async function inspectMethodSchema(segments: string[], maxDepth = 3) {
   const method = resolveMethod(doc, rest);
 
   return {
-    command: `gxc ${service} ${rest.join(" ")}`,
+    command: `ggl-c ${service} ${rest.join(" ")}`,
     httpMethod: method.httpMethod,
     path: method.path,
     description: method.description,

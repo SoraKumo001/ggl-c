@@ -35,14 +35,23 @@ export function listOpenTargets(): string[] {
   return Object.keys(TARGETS);
 }
 
+export function getBrowserLaunchCommand(
+  url: string,
+  platform: NodeJS.Platform = process.platform,
+): { command: string; args: string[] } {
+  if (platform === "win32") {
+    // Use rundll32 directly instead of `cmd /c start` so query separators (`&`) are not split by cmd.exe.
+    return { command: "rundll32", args: ["url.dll,FileProtocolHandler", url] };
+  }
+  if (platform === "darwin") {
+    return { command: "open", args: [url] };
+  }
+  return { command: "xdg-open", args: [url] };
+}
+
 export function launchBrowser(url: string): void {
-  const platform = process.platform;
-  const child =
-    platform === "win32"
-      ? spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore" })
-      : platform === "darwin"
-        ? spawn("open", [url], { detached: true, stdio: "ignore" })
-        : spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
+  const { command, args } = getBrowserLaunchCommand(url);
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
   child.unref();
 }
 
