@@ -34,8 +34,12 @@ export async function loadConfig(envName?: string): Promise<GxcEnvConfig> {
         raw = mod.default ?? {};
       }
       break;
-    } catch {
-      // not found or unreadable, try next
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | undefined)?.code;
+      if (code !== "ENOENT") {
+        const msg = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`Warning: failed to load ${file}: ${msg}\n`);
+      }
     }
   }
 

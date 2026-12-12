@@ -1,7 +1,20 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { executeApiCall, executeRawCall } from "./executor.js";
 import { inspectMethodSchema } from "./schema.js";
 import { searchCommands } from "./search.js";
+
+function getMcpVersion(): string {
+  try {
+    const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
+    return pkg.version ?? "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
 
 interface RpcRequest {
   jsonrpc: "2.0";
@@ -110,7 +123,7 @@ async function handleRequest(req: RpcRequest, opts: McpServerOptions) {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "ggl-c", version: "0.1.0" },
+          serverInfo: { name: "ggl-c", version: getMcpVersion() },
         },
       });
       return;

@@ -63,7 +63,7 @@ export async function secretSet(opts: {
     ? opts.name
     : `projects/${project}/secrets/${opts.name}`;
 
-  return executeApiCall({
+  const addVersionOpts = {
     service: "secretmanager",
     segments: ["projects", "secrets", "addVersion"],
     flags: { parent },
@@ -75,5 +75,25 @@ export async function secretSet(opts: {
     env: opts.env,
     profile: opts.profile,
     dryRun: opts.dryRun,
-  });
+  };
+
+  try {
+    return await executeApiCall(addVersionOpts);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const isNotFound = msg.includes('"status":404');
+    if (!isNotFound || opts.dryRun) throw err;
+
+    const secretId = parent.split("/").pop() ?? opts.name;
+    const projectParent = parent.replace(/\/secrets\/[^/]+$/, "");
+    await executeApiCall({
+      service: "secretmanager",
+      segments: ["projects", "secrets", "create"],
+      flags: { parent: projectParent, secretId },
+      body: { replication: { automatic: {} } },
+      env: opts.env,
+      profile: opts.profile,
+    });
+    return executeApiCall(addVersionOpts);
+  }
 }

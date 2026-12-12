@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import { access, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -33,7 +34,26 @@ import {
 import { secretGet, secretSet } from "./secret.js";
 import { exportDriveFile, sendGmailMessage, uploadDriveFile } from "./workspace.js";
 
-function parseArgs(argv: string[]) {
+const KNOWN_BOOL_FLAGS = new Set([
+  "help",
+  "version",
+  "dry-run",
+  "force",
+  "no-browser",
+  "read-only",
+  "no-quota-project",
+  "recursive",
+  "resumable",
+  "print",
+  "wait",
+  "page-all",
+  "all",
+  "workspace",
+  "firebase",
+  "all-defaults",
+]);
+
+export function parseArgs(argv: string[]) {
   const positional: string[] = [];
   const flags: Record<string, string> = {};
   const boolFlags = new Set<string>();
@@ -49,8 +69,12 @@ function parseArgs(argv: string[]) {
       flags[arg.slice(2, eqIdx)] = arg.slice(eqIdx + 1);
     } else {
       const key = arg.slice(2);
+      if (KNOWN_BOOL_FLAGS.has(key)) {
+        boolFlags.add(key);
+        continue;
+      }
       const next = argv[i + 1];
-      if (next && !next.startsWith("--")) {
+      if (next !== undefined && !next.startsWith("--")) {
         flags[key] = next;
         i++;
       } else {
@@ -63,19 +87,30 @@ function parseArgs(argv: string[]) {
 
 let activeFormat: OutputFormat = "json";
 
+export function sliceUtf8ByBytes(input: string, maxBytes: number): string {
+  const buf = Buffer.from(input, "utf8");
+  if (buf.length <= maxBytes) return input;
+  let end = Math.max(0, maxBytes);
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end--;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
 function writeJson(data: unknown, opts: { pretty?: boolean; maxBytes?: number } = {}) {
   const pretty = opts.pretty ?? Boolean(process.stdout.isTTY);
   const serialized = formatOutput(data, activeFormat, pretty);
   const maxBytes =
     opts.maxBytes ?? (process.env.GXC_MAX_BYTES ? Number(process.env.GXC_MAX_BYTES) : undefined);
 
-  if (maxBytes && maxBytes > 0 && Buffer.byteLength(serialized, "utf8") > maxBytes) {
+  const totalBytes = Buffer.byteLength(serialized, "utf8");
+  if (maxBytes && maxBytes > 0 && totalBytes > maxBytes) {
     const wrapped = {
       truncated: true,
-      totalBytes: Buffer.byteLength(serialized, "utf8"),
+      totalBytes,
       maxBytes,
       hint: "Use --fields or a more specific query to narrow the response.",
-      preview: serialized.slice(0, Math.max(200, maxBytes - 200)),
+      preview: sliceUtf8ByBytes(serialized, Math.max(200, maxBytes - 200)),
     };
     process.stdout.write(`${JSON.stringify(wrapped, null, pretty ? 2 : 0)}\n`);
     return;
@@ -84,12 +119,22 @@ function writeJson(data: unknown, opts: { pretty?: boolean; maxBytes?: number } 
   process.stdout.write(`${serialized}\n`);
 }
 
+async function readStdinText(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function loadTextValue(flag: string): Promise<string> {
+  if (flag === "-") return (await readStdinText()).replace(/\r?\n$/, "");
+  if (flag.startsWith("@")) return readFile(flag.slice(1), "utf8");
+  return flag;
+}
+
 async function loadBody(bodyFlag?: string): Promise<unknown> {
   if (!bodyFlag) return undefined;
   if (bodyFlag === "-") {
-    const chunks: Buffer[] = [];
-    for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(await readStdinText());
   }
   if (bodyFlag.startsWith("@")) {
     return JSON.parse(await readFile(bodyFlag.slice(1), "utf8"));
@@ -110,9 +155,7 @@ async function initConfigFile(flags: Record<string, string>, force: boolean) {
   const project = flags.project ?? "my-gcp-project";
   const location = flags.location ?? "asia-northeast1";
   const zone = flags.zone ?? `${location}-a`;
-  const template = `import { defineConfig } from "ggl-c";
-
-export default defineConfig({
+  const template = `export default {
   project: "${project}",
   location: "${location}",
   zone: "${zone}",
@@ -122,7 +165,7 @@ export default defineConfig({
       location: "${location}",
     },
   },
-});
+};
 `;
   await writeFile(target, template, "utf8");
   return { created: target, project, location, zone };
@@ -220,12 +263,13 @@ async function main() {
     }
     if (action === "set") {
       if (!name || flags.value === undefined) {
-        throw new Error("Usage: ggl-c secret set <name> --value <text> [--project id]");
+        throw new Error("Usage: ggl-c secret set <name> --value <text|@file|-> [--project id]");
       }
+      const value = await loadTextValue(flags.value);
       writeJson(
         await secretSet({
           name,
-          value: flags.value,
+          value,
           project: flags.project,
           env: flags.env,
           profile: flags.profile,
@@ -500,7 +544,7 @@ async function main() {
     if (action === "cat") {
       if (!a1) throw new Error("Usage: ggl-c gcs cat gs://<bucket>/<object>");
       const out = await gcsCat(a1, common);
-      if (typeof out === "string") {
+      if (typeof out === "string" || Buffer.isBuffer(out)) {
         process.stdout.write(out);
       } else {
         writeJson(out);
@@ -648,20 +692,26 @@ async function main() {
       quotaProject: flags["quota-project"],
       noQuotaProject,
     });
-    process.stdout.write(`${JSON.stringify(parsed)}\n`);
+    writeJson(parsed, { pretty: false, maxBytes });
     const next = (parsed as { nextPageToken?: unknown }).nextPageToken;
     pageToken = typeof next === "string" ? next : undefined;
     if (pageToken) process.stderr.write("Fetching next page...\n");
   } while (pageToken);
 }
 
-main().catch((err: unknown) => {
-  const message = err instanceof Error ? err.message : String(err);
-  try {
-    JSON.parse(message);
-    process.stderr.write(`${message}\n`);
-  } catch {
-    process.stderr.write(`${JSON.stringify({ error: message })}\n`);
-  }
-  process.exit(1);
-});
+const isDirectRun =
+  process.argv[1] &&
+  realpathSync(resolve(fileURLToPath(import.meta.url))) === realpathSync(resolve(process.argv[1]));
+
+if (isDirectRun) {
+  main().catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    try {
+      JSON.parse(message);
+      process.stderr.write(`${message}\n`);
+    } catch {
+      process.stderr.write(`${JSON.stringify({ error: message })}\n`);
+    }
+    process.exit(1);
+  });
+}

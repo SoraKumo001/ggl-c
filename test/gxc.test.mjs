@@ -2,16 +2,18 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { resolveScopes } from "../dist/auth.js";
 import { flattenBigQueryRows } from "../dist/bigquery.js";
+import { parseArgs, sliceUtf8ByBytes } from "../dist/cli.js";
 import { applyDefaultParams } from "../dist/config.js";
 import { buildRequestUrl, parseServiceSpec } from "../dist/discovery.js";
 import { formatApiError } from "../dist/errors.js";
-import { executeRawCall } from "../dist/executor.js";
+import { executeApiCall, executeRawCall } from "../dist/executor.js";
 import { fromFirestoreFields, toFirestoreFields } from "../dist/firebase.js";
 import { formatOutput } from "../dist/format.js";
-import { gcsCp, parseGsUri } from "../dist/gcs.js";
+import { gcsCp, parseGsUri, resolveSafeLocalPath } from "../dist/gcs.js";
 import { fetchWithRetry } from "../dist/http.js";
 import { isPendingOperation } from "../dist/lro.js";
 import { getBrowserLaunchCommand, openConsolePage } from "../dist/open.js";
+import { searchCommands } from "../dist/search.js";
 import { decodeSecretPayload, encodeSecretPayload } from "../dist/secret.js";
 import { encodeRfc2822Message, resolveExportMime } from "../dist/workspace.js";
 
@@ -280,5 +282,126 @@ describe("secret, bigquery, and format helpers", () => {
     ];
     assert.equal(formatOutput(data, "csv", false), 'name,count\na,1\n"b,c",2');
     assert.match(formatOutput(data, "table", false), /name\s+count\n-+\s+-+\na\s+1/);
+  });
+});
+
+describe("regression fixes", () => {
+  it("blocks non-https and non-googleapis.com URLs in executeRawCall", async () => {
+    await assert.rejects(
+      executeRawCall({
+        httpMethod: "GET",
+        url: "http://storage.googleapis.com/v1/b/bucket",
+        dryRun: true,
+      }),
+      /only https:\/\/ URLs are allowed/,
+    );
+    await assert.rejects(
+      executeRawCall({
+        httpMethod: "GET",
+        url: "https://evil.example.com/steal-token",
+        dryRun: true,
+      }),
+      /not a \*\.googleapis\.com domain/,
+    );
+  });
+
+  it("blocks download/upload in readOnly mode even for GET methods", async () => {
+    await assert.rejects(
+      executeApiCall({
+        service: "storage",
+        segments: ["objects", "get"],
+        flags: { bucket: "b", object: "o", download: "./out.bin" },
+        readOnly: true,
+        dryRun: true,
+      }),
+      /Blocked by --read-only mode: file upload and download are disabled/,
+    );
+  });
+
+  it("prevents GCS recursive download path traversal", () => {
+    assert.throws(
+      () => resolveSafeLocalPath("/tmp/out", "../../etc/passwd"),
+      /Unsafe GCS object path/,
+    );
+    assert.ok(resolveSafeLocalPath("/tmp/out", "sub/file.txt").endsWith("file.txt"));
+  });
+
+  it("detects serviceusage and sqladmin LRO operations", () => {
+    assert.equal(isPendingOperation({ name: "operations/acf.123", done: false }), true);
+    assert.equal(
+      isPendingOperation({ kind: "sql#operation", selfLink: "https://x", status: "RUNNING" }),
+      true,
+    );
+    assert.equal(
+      isPendingOperation({ kind: "sql#operation", selfLink: "https://x", status: "DONE" }),
+      false,
+    );
+  });
+
+  it("does not retry 503 on non-idempotent POST requests", async () => {
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return new Response("unavailable", { status: 503 });
+    };
+    try {
+      const res = await fetchWithRetry(
+        "https://example.googleapis.com/send",
+        { method: "POST" },
+        { baseDelayMs: 1 },
+      );
+      assert.equal(res.status, 503);
+      assert.equal(calls, 1);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("parses boolean flags before positional arguments without consuming them", () => {
+    const parsed = parseArgs(["gcs", "cp", "--dry-run", "package.json", "gs://my-bucket/"]);
+    assert.deepEqual(parsed.positional, ["gcs", "cp", "package.json", "gs://my-bucket/"]);
+    assert.equal(parsed.boolFlags.has("dry-run"), true);
+    assert.equal(parsed.flags["dry-run"], undefined);
+  });
+
+  it("truncates UTF-8 strings by byte count without splitting characters", () => {
+    const s = "あいうえお"; // 15 bytes in UTF-8
+    const sliced = sliceUtf8ByBytes(s, 7);
+    assert.equal(sliced, "あい");
+    assert.ok(Buffer.byteLength(sliced, "utf8") <= 7);
+  });
+
+  it("handles empty or quote-only search queries safely", async () => {
+    assert.deepEqual(await searchCommands('""'), []);
+    assert.deepEqual(await searchCommands("   "), []);
+  });
+
+  it("preserves >MAX_SAFE_INTEGER INT64 values as strings in BigQuery and Firestore", () => {
+    const bigIntStr = "9007199254740993";
+    const bqRows = flattenBigQueryRows({
+      schema: { fields: [{ name: "id", type: "INT64" }] },
+      rows: [{ f: [{ v: bigIntStr }] }],
+    });
+    assert.equal(bqRows[0].id, bigIntStr);
+    assert.deepEqual(fromFirestoreFields({ id: { integerValue: bigIntStr } }), { id: bigIntStr });
+  });
+
+  it("sanitizes Gmail headers and wraps base64 body lines", () => {
+    const raw = encodeRfc2822Message({
+      to: "alice@example.com\r\nBcc: attacker@example.com",
+      subject: "Hello\r\nX-Injected: yes",
+      body: "a".repeat(200),
+    });
+    const decoded = Buffer.from(raw, "base64url").toString("utf8");
+    const [headerPart, bodyPart] = decoded.split("\r\n\r\n");
+    assert.ok(!headerPart.includes("\nX-Injected:"));
+    assert.ok(bodyPart.split("\r\n").every((line) => line.length <= 76));
+  });
+
+  it("includes contacts and forms scopes in workspace-readonly bundle", () => {
+    const scopes = resolveScopes({ bundle: "workspace-readonly" });
+    assert.ok(scopes.includes("https://www.googleapis.com/auth/contacts.readonly"));
+    assert.ok(scopes.includes("https://www.googleapis.com/auth/forms.body.readonly"));
   });
 });

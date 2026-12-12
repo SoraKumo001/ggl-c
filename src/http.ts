@@ -31,7 +31,6 @@ export async function fetchWithRetry(
       const res = await fetch(url, init);
       const canRetryStatus =
         res.status === 429 ||
-        res.status === 503 ||
         (RETRYABLE_STATUSES.has(res.status) && IDEMPOTENT_METHODS.has(method));
 
       if (!canRetryStatus || attempt === maxRetries) {
@@ -39,6 +38,7 @@ export async function fetchWithRetry(
       }
 
       const retryAfter = parseRetryAfterMs(res.headers.get("retry-after"));
+      await res.body?.cancel().catch(() => {});
       const delayMs = retryAfter ?? Math.min(baseDelayMs * 2 ** attempt, 10_000);
       process.stderr.write(
         `HTTP ${res.status} on ${method} ${url} — retrying in ${Math.round(delayMs)}ms (${attempt + 1}/${maxRetries})...\n`,

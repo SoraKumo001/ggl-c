@@ -1,5 +1,5 @@
 import { mkdir, open, readdir, stat } from "node:fs/promises";
-import { basename, dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { getAccessToken } from "./auth.js";
 import { loadConfig } from "./config.js";
 import { formatApiError } from "./errors.js";
@@ -46,7 +46,7 @@ export interface GcsCommonOpts {
 
 export async function gcsLs(
   uri: string | undefined,
-  opts: GcsCommonOpts & { fields?: string } = {},
+  opts: GcsCommonOpts & { fields?: string; pageToken?: string } = {},
 ) {
   if (!uri || uri === "gs://") {
     const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
@@ -55,7 +55,11 @@ export async function gcsLs(
     return executeApiCall({
       service: "storage",
       segments: ["buckets", "list"],
-      flags: { project, ...(opts.fields ? { fields: opts.fields } : {}) },
+      flags: {
+        project,
+        ...(opts.fields ? { fields: opts.fields } : {}),
+        ...(opts.pageToken ? { pageToken: opts.pageToken } : {}),
+      },
       ...opts,
     });
   }
@@ -68,6 +72,7 @@ export async function gcsLs(
       bucket,
       ...(object ? { prefix: object } : {}),
       ...(opts.fields ? { fields: opts.fields } : {}),
+      ...(opts.pageToken ? { pageToken: opts.pageToken } : {}),
     },
     ...opts,
   });
@@ -87,19 +92,30 @@ export async function gcsRm(uri: string, opts: GcsCommonOpts = {}) {
 export async function gcsCat(
   uri: string,
   opts: GcsCommonOpts = {},
-): Promise<string | Record<string, unknown>> {
+): Promise<Buffer | string | Record<string, unknown>> {
   const { bucket, object } = parseGsUri(uri);
   if (!object) throw new Error(`Object path is required for cat: "${uri}"`);
   const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(object)}?alt=media`;
 
+  const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
+  const quotaProject = opts.noQuotaProject ? undefined : (opts.quotaProject ?? config.quotaProject);
+  const extraHeaders: Record<string, string> = quotaProject
+    ? { "X-Goog-User-Project": quotaProject }
+    : {};
+
   if (opts.dryRun) {
-    return { dryRun: true, method: "GET", url, headers: { Authorization: "Bearer <REDACTED>" } };
+    return {
+      dryRun: true,
+      method: "GET",
+      url,
+      headers: { Authorization: "Bearer <REDACTED>", ...extraHeaders },
+    };
   }
 
   const token = await getAccessToken(opts.profile);
   const res = await fetchWithRetry(url, {
     method: "GET",
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, ...extraHeaders },
   });
   if (!res.ok) {
     const text = await res.text();
@@ -111,7 +127,30 @@ export async function gcsCat(
     }
     throw new Error(JSON.stringify(formatApiError(res.status, parsed)));
   }
-  return res.text();
+  const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (
+    contentType.startsWith("text/") ||
+    contentType.includes("json") ||
+    contentType.includes("xml") ||
+    contentType.includes("javascript")
+  ) {
+    return res.text();
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+function parseJsonOrText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function parseRangeEnd(rangeHeader: string | null): number | null {
+  if (!rangeHeader) return null;
+  const match = /bytes=\d+-(\d+)/.exec(rangeHeader);
+  return match ? Number(match[1]) : null;
 }
 
 export async function resumableUploadFile(opts: {
@@ -119,14 +158,19 @@ export async function resumableUploadFile(opts: {
   object: string;
   filePath: string;
   contentType?: string;
+  env?: string;
   profile?: string;
   quotaProject?: string;
+  noQuotaProject?: boolean;
   dryRun?: boolean;
 }) {
   const info = await stat(opts.filePath);
   const totalBytes = info.size;
   const contentType = guessMime(opts.filePath, opts.contentType);
   const initUrl = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(opts.bucket)}/o?uploadType=resumable&name=${encodeURIComponent(opts.object)}`;
+
+  const config = await loadConfig(opts.env ?? process.env.GXC_ENV);
+  const quotaProject = opts.noQuotaProject ? undefined : (opts.quotaProject ?? config.quotaProject);
 
   if (opts.dryRun) {
     return {
@@ -138,6 +182,7 @@ export async function resumableUploadFile(opts: {
       totalBytes,
       contentType,
       chunkSizeBytes: CHUNK_SIZE_BYTES,
+      ...(quotaProject ? { quotaProject } : {}),
     };
   }
 
@@ -149,13 +194,15 @@ export async function resumableUploadFile(opts: {
       "X-Upload-Content-Type": contentType,
       "X-Upload-Content-Length": String(totalBytes),
       "Content-Type": "application/json; charset=UTF-8",
-      ...(opts.quotaProject ? { "X-Goog-User-Project": opts.quotaProject } : {}),
+      ...(quotaProject ? { "X-Goog-User-Project": quotaProject } : {}),
     },
     body: JSON.stringify({ name: opts.object }),
   });
 
   if (!initRes.ok) {
-    throw new Error(JSON.stringify(formatApiError(initRes.status, await initRes.text())));
+    throw new Error(
+      JSON.stringify(formatApiError(initRes.status, parseJsonOrText(await initRes.text()))),
+    );
   }
 
   const sessionUri = initRes.headers.get("location");
@@ -189,11 +236,14 @@ export async function resumableUploadFile(opts: {
       });
 
       if (putRes.status === 308) {
-        offset += bytesRead;
+        const rangeEnd = parseRangeEnd(putRes.headers.get("range"));
+        offset = rangeEnd !== null ? rangeEnd + 1 : offset + bytesRead;
         continue;
       }
       if (!putRes.ok) {
-        throw new Error(JSON.stringify(formatApiError(putRes.status, await putRes.text())));
+        throw new Error(
+          JSON.stringify(formatApiError(putRes.status, parseJsonOrText(await putRes.text()))),
+        );
       }
       return JSON.parse(await putRes.text()) as unknown;
     }
@@ -233,6 +283,34 @@ async function runPool<T, R>(
   return results;
 }
 
+async function listAllObjects(
+  prefixUri: string,
+  opts: GcsCommonOpts,
+): Promise<Array<{ name: string }>> {
+  const items: Array<{ name: string }> = [];
+  let pageToken: string | undefined;
+  do {
+    const res = (await gcsLs(prefixUri, { ...opts, dryRun: false, pageToken })) as {
+      items?: Array<{ name: string }>;
+      nextPageToken?: string;
+    };
+    for (const item of res.items ?? []) {
+      if (!item.name.endsWith("/")) items.push(item);
+    }
+    pageToken = res.nextPageToken;
+  } while (pageToken);
+  return items;
+}
+
+export function resolveSafeLocalPath(baseDir: string, relPath: string): string {
+  const resolvedBase = resolve(baseDir);
+  const resolvedTarget = resolve(resolvedBase, relPath);
+  if (resolvedTarget !== resolvedBase && !resolvedTarget.startsWith(`${resolvedBase}${sep}`)) {
+    throw new Error(`Unsafe GCS object path escapes destination directory: "${relPath}"`);
+  }
+  return resolvedTarget;
+}
+
 export async function gcsCp(
   src: string,
   dst: string,
@@ -246,6 +324,26 @@ export async function gcsCp(
   if (srcIsGs && dstIsGs) {
     const s = parseGsUri(src);
     const d = parseGsUri(dst);
+    if (opts.recursive) {
+      const srcPrefix = s.object ? (s.object.endsWith("/") ? s.object : `${s.object}/`) : "";
+      const listUri = `gs://${s.bucket}/${srcPrefix}`;
+      const items = await listAllObjects(listUri, opts);
+      const dstPrefix = d.object ? (d.object.endsWith("/") ? d.object : `${d.object}/`) : "";
+      return runPool(items, concurrency, async (item) => {
+        const rel = srcPrefix ? item.name.slice(srcPrefix.length) : item.name;
+        return executeApiCall({
+          service: "storage",
+          segments: ["objects", "copy"],
+          flags: {
+            sourceBucket: s.bucket,
+            sourceObject: item.name,
+            destinationBucket: d.bucket,
+            destinationObject: `${dstPrefix}${rel}`,
+          },
+          ...opts,
+        });
+      });
+    }
     const destObj =
       !d.object || d.object.endsWith("/") ? `${d.object}${basename(s.object)}` : d.object;
     return executeApiCall({
@@ -304,13 +402,12 @@ export async function gcsCp(
   if (srcIsGs && !dstIsGs) {
     const s = parseGsUri(src);
     if (opts.recursive) {
-      const listRes = (await gcsLs(src, { ...opts, dryRun: false })) as {
-        items?: Array<{ name: string }>;
-      };
-      const items = (listRes.items ?? []).filter((i) => !i.name.endsWith("/"));
+      const srcPrefix = s.object ? (s.object.endsWith("/") ? s.object : `${s.object}/`) : "";
+      const listUri = `gs://${s.bucket}/${srcPrefix}`;
+      const items = await listAllObjects(listUri, opts);
       return runPool(items, concurrency, async (item) => {
-        const rel = s.object ? item.name.slice(s.object.length).replace(/^\/+/, "") : item.name;
-        const outPath = join(dst, rel || basename(item.name));
+        const rel = srcPrefix ? item.name.slice(srcPrefix.length) : item.name;
+        const outPath = resolveSafeLocalPath(dst, rel || basename(item.name));
         if (!opts.dryRun) await mkdir(dirname(outPath), { recursive: true });
         return executeApiCall({
           service: "storage",
@@ -324,7 +421,9 @@ export async function gcsCp(
     let outPath = dst;
     try {
       const dstInfo = await stat(dst);
-      if (dstInfo.isDirectory()) outPath = join(dst, basename(s.object));
+      if (dstInfo.isDirectory()) {
+        outPath = resolveSafeLocalPath(dst, basename(s.object));
+      }
     } catch {
       if (!opts.dryRun) await mkdir(dirname(outPath), { recursive: true });
     }

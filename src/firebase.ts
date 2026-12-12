@@ -30,7 +30,11 @@ export function toFirestoreFields(obj: Record<string, unknown>): Record<string, 
 export function fromFirestoreValue(v: FirestoreValue): unknown {
   if ("nullValue" in v) return null;
   if ("booleanValue" in v) return Boolean(v.booleanValue);
-  if ("integerValue" in v) return Number(v.integerValue);
+  if ("integerValue" in v) {
+    const raw = String(v.integerValue);
+    const num = Number(raw);
+    return Number.isSafeInteger(num) && String(num) === raw ? num : raw;
+  }
   if ("doubleValue" in v) return Number(v.doubleValue);
   if ("stringValue" in v) return String(v.stringValue);
   if ("timestampValue" in v) return String(v.timestampValue);

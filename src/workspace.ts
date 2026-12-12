@@ -30,10 +30,23 @@ export function resolveExportMime(input: string): string {
   return EXPORT_MIME_ALIASES[input.toLowerCase()] ?? input;
 }
 
+function sanitizeHeader(value: string): string {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+
 function encodeHeaderValue(value: string): string {
+  const clean = sanitizeHeader(value);
   // Use RFC 2047 UTF-8 Base64 encoding when non-ASCII characters are present
-  if (/^[\x20-\x7E]*$/.test(value)) return value;
-  return `=?UTF-8?B?${Buffer.from(value, "utf8").toString("base64")}?=`;
+  if (/^[\x20-\x7E]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+}
+
+function chunkBase64(b64: string, width = 76): string {
+  const lines: string[] = [];
+  for (let i = 0; i < b64.length; i += width) {
+    lines.push(b64.slice(i, i + width));
+  }
+  return lines.join("\r\n");
 }
 
 export function encodeRfc2822Message(opts: {
@@ -45,16 +58,16 @@ export function encodeRfc2822Message(opts: {
   from?: string;
 }): string {
   const headers: string[] = [];
-  if (opts.from) headers.push(`From: ${opts.from}`);
-  headers.push(`To: ${opts.to}`);
-  if (opts.cc) headers.push(`Cc: ${opts.cc}`);
-  if (opts.bcc) headers.push(`Bcc: ${opts.bcc}`);
+  if (opts.from) headers.push(`From: ${sanitizeHeader(opts.from)}`);
+  headers.push(`To: ${sanitizeHeader(opts.to)}`);
+  if (opts.cc) headers.push(`Cc: ${sanitizeHeader(opts.cc)}`);
+  if (opts.bcc) headers.push(`Bcc: ${sanitizeHeader(opts.bcc)}`);
   headers.push(`Subject: ${encodeHeaderValue(opts.subject)}`);
   headers.push("MIME-Version: 1.0");
   headers.push('Content-Type: text/plain; charset="UTF-8"');
   headers.push("Content-Transfer-Encoding: base64");
 
-  const bodyB64 = Buffer.from(opts.body, "utf8").toString("base64");
+  const bodyB64 = chunkBase64(Buffer.from(opts.body, "utf8").toString("base64"));
   const rfc2822 = `${headers.join("\r\n")}\r\n\r\n${bodyB64}`;
   return Buffer.from(rfc2822, "utf8").toString("base64url");
 }

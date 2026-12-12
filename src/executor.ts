@@ -46,15 +46,42 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
   const uploadPath = effectiveFlags.upload;
   const downloadPath = effectiveFlags.download;
 
+  if (opts.readOnly && (uploadPath || downloadPath)) {
+    throw new Error("Blocked by --read-only mode: file upload and download are disabled.");
+  }
+
   let url: string;
   let contentType: string | undefined;
   let payload: string | Uint8Array<ArrayBuffer> | undefined;
 
   if (uploadPath) {
-    const up = await buildUploadRequest(doc, method, effectiveFlags, uploadPath, opts.body);
-    url = up.url;
-    contentType = up.contentType;
-    payload = Uint8Array.from(up.payload);
+    if (opts.dryRun) {
+      const simplePath = method.mediaUpload?.protocols?.simple?.path;
+      if (!simplePath) {
+        throw new Error(`Method "${method.id}" does not advertise simple media upload.`);
+      }
+      const root = doc.rootUrl.replace(/\/$/, "");
+      const expanded = simplePath.replace(/\{(\+?)([^}]+)\}/g, (_, plus: string, key: string) => {
+        const val = effectiveFlags[key];
+        if (!val) throw new Error(`Missing required path parameter: --${key}`);
+        return plus === "+"
+          ? val.split("/").map(encodeURIComponent).join("/")
+          : encodeURIComponent(val);
+      });
+      const previewUrl = new URL(expanded, root);
+      for (const [key, spec] of Object.entries(method.parameters ?? {})) {
+        if (spec.location === "query" && effectiveFlags[key] !== undefined) {
+          previewUrl.searchParams.set(key, effectiveFlags[key]);
+        }
+      }
+      previewUrl.searchParams.set("uploadType", opts.body ? "multipart" : "media");
+      url = previewUrl.toString();
+    } else {
+      const up = await buildUploadRequest(doc, method, effectiveFlags, uploadPath, opts.body);
+      url = up.url;
+      contentType = up.contentType;
+      payload = Uint8Array.from(up.payload);
+    }
   } else {
     url = buildRequestUrl(doc, method, effectiveFlags);
     if (downloadPath) {
@@ -114,9 +141,23 @@ export async function executeApiCall(opts: ExecuteOptions): Promise<unknown> {
   }
 
   const text = await res.text();
-  let parsed: unknown = text ? JSON.parse(text) : {};
+  let parsed: unknown = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
   if (opts.wait && isPendingOperation(parsed)) {
-    parsed = await waitForOperation(doc, parsed, token, opts.timeoutSec ?? 300);
+    parsed = await waitForOperation(
+      doc,
+      parsed,
+      token,
+      opts.timeoutSec ?? 300,
+      undefined,
+      quotaProject,
+    );
   }
   return parsed;
 }
@@ -136,6 +177,18 @@ export interface RawExecuteOptions {
   readOnly?: boolean;
 }
 
+function assertAllowedRawUrl(parsedUrl: URL): void {
+  if (parsedUrl.protocol !== "https:") {
+    throw new Error(
+      `Blocked raw request: only https:// URLs are allowed (got ${parsedUrl.protocol}).`,
+    );
+  }
+  const host = parsedUrl.hostname.toLowerCase();
+  if (host !== "googleapis.com" && !host.endsWith(".googleapis.com")) {
+    throw new Error(`Blocked raw request: host "${host}" is not a *.googleapis.com domain.`);
+  }
+}
+
 export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> {
   const httpMethod = opts.httpMethod.toUpperCase();
   if (opts.readOnly && !READ_ONLY_METHODS.has(httpMethod)) {
@@ -146,6 +199,7 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
   const quotaProject = opts.noQuotaProject ? undefined : (opts.quotaProject ?? config.quotaProject);
 
   const parsedUrl = new URL(opts.url);
+  assertAllowedRawUrl(parsedUrl);
   if (opts.fields) parsedUrl.searchParams.set("fields", opts.fields);
   const url = parsedUrl.toString();
 
@@ -193,7 +247,14 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
   }
 
   const text = await res.text();
-  let parsed: unknown = text ? JSON.parse(text) : {};
+  let parsed: unknown = {};
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
   if (opts.wait && isPendingOperation(parsed)) {
     parsed = await waitForOperation(
       undefined,
@@ -201,6 +262,7 @@ export async function executeRawCall(opts: RawExecuteOptions): Promise<unknown> 
       token,
       opts.timeoutSec ?? 300,
       parsedUrl.origin,
+      quotaProject,
     );
   }
   return parsed;

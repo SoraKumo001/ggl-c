@@ -32,6 +32,9 @@ export const SCOPE_BUNDLES: Record<string, string[]> = {
     "https://www.googleapis.com/auth/documents.readonly",
     "https://www.googleapis.com/auth/presentations.readonly",
     "https://www.googleapis.com/auth/tasks.readonly",
+    "https://www.googleapis.com/auth/contacts.readonly",
+    "https://www.googleapis.com/auth/forms.body.readonly",
+    "https://www.googleapis.com/auth/forms.responses.readonly",
   ],
   workspace: [
     "https://www.googleapis.com/auth/drive",
@@ -42,6 +45,9 @@ export const SCOPE_BUNDLES: Record<string, string[]> = {
     "https://www.googleapis.com/auth/documents",
     "https://www.googleapis.com/auth/presentations",
     "https://www.googleapis.com/auth/tasks",
+    "https://www.googleapis.com/auth/contacts",
+    "https://www.googleapis.com/auth/forms.body",
+    "https://www.googleapis.com/auth/forms.responses.readonly",
   ],
 };
 
@@ -256,8 +262,24 @@ export async function loginWithOAuth(opts: {
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const state = randomBytes(16).toString("hex");
 
+  function escapeHtml(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
   const { code, redirectUri } = await new Promise<{ code: string; redirectUri: string }>(
     (resolveAuth, rejectAuth) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const closeServer = () => {
+        if (timer) clearTimeout(timer);
+        server.close();
+        server.closeAllConnections?.();
+      };
+
       const server = createServer((req, res) => {
         try {
           const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -271,34 +293,40 @@ export async function loginWithOAuth(opts: {
 
           if (err) {
             res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-            res.end(`<h3>Authentication failed: ${err}</h3>`);
-            server.close();
+            res.end(`<h3>Authentication failed: ${escapeHtml(err)}</h3>`);
+            closeServer();
             rejectAuth(new Error(`OAuth error: ${err}`));
             return;
           }
           if (!authCode || retState !== state) {
             res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
             res.end("<h3>Invalid OAuth callback state.</h3>");
-            server.close();
+            closeServer();
             rejectAuth(new Error("Invalid OAuth callback state."));
             return;
           }
 
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
           res.end("<h3>ggl-c authentication succeeded. You can close this tab.</h3>");
-          server.close();
+          closeServer();
           resolveAuth({ code: authCode, redirectUri });
         } catch (e) {
-          server.close();
+          closeServer();
           rejectAuth(e);
         }
       });
+
+      timer = setTimeout(() => {
+        closeServer();
+        rejectAuth(new Error("OAuth login timed out after 5 minutes."));
+      }, 300_000);
+      timer.unref();
 
       let redirectUri = "";
       server.listen(0, "127.0.0.1", () => {
         const addr = server.address();
         if (!addr || typeof addr === "string") {
-          server.close();
+          closeServer();
           rejectAuth(new Error("Failed to bind local OAuth callback server."));
           return;
         }
@@ -321,7 +349,10 @@ export async function loginWithOAuth(opts: {
         }
       });
 
-      server.on("error", rejectAuth);
+      server.on("error", (err) => {
+        closeServer();
+        rejectAuth(err);
+      });
     },
   );
 
@@ -457,6 +488,9 @@ export async function getAccessToken(profileName?: string): Promise<string> {
       );
     }
     creds.accessToken = String(json.access_token);
+    if (typeof json.refresh_token === "string" && json.refresh_token) {
+      creds.refreshToken = json.refresh_token;
+    }
     creds.expiresAt = Date.now() + Number(json.expires_in ?? 3600) * 1000;
     await writeSecretJson(found.file, creds);
     return creds.accessToken;

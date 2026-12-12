@@ -131,6 +131,10 @@ export async function searchCommands(
 
   const db2 = await openDb();
   const ftsQuery = toFtsQuery(query);
+  if (!ftsQuery) {
+    db2.close();
+    return [];
+  }
   const limit = opts.limit ?? 10;
 
   const sql = opts.service
